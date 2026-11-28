@@ -1,5 +1,5 @@
 /* ═══════════════════════════════════════════════════════════════════════════
-   Vault Relay v1.1 — Minimal Native Obsidian Design System
+   Vault Relay v3.0 — Minimal Native Obsidian Design System
    Palette: 100% Native Obsidian Theme Tokens (--interactive-accent, surfaces)
    Accessibility: WCAG 2.2 AA :focus-visible, >=48px mobile targets,
                   prefers-reduced-motion, Android safe-area-inset-bottom
@@ -25,11 +25,11 @@
   --vr-ok: var(--text-success, #10b981);
   --vr-warn: var(--text-warning, #d97706);
   --vr-warn-soft: color-mix(in srgb, var(--vr-warn) 12%, transparent);
-  --vr-warn-border: color-mix(in srgb, var(--vr-warn) 35%, transparent);
+  --vr-warn-border: color-mix(in srgb, var(--vr-warn) 36%, transparent);
 
   --vr-err: var(--text-error, #dc2626);
   --vr-err-soft: color-mix(in srgb, var(--vr-err) 12%, transparent);
-  --vr-err-border: color-mix(in srgb, var(--vr-err) 35%, transparent);
+  --vr-err-border: color-mix(in srgb, var(--vr-err) 38%, transparent);
 
   --vr-r-sm: 6px;
   --vr-r-md: 10px;
@@ -48,10 +48,12 @@
 }
 
 .vr-modal button:focus-visible,
+.vr-modal input:focus-visible,
 .vr-settings button:focus-visible,
 .vr-settings input:focus-visible,
 .vr-settings select:focus-visible,
 .vr-settings summary:focus-visible,
+.vr-settings a:focus-visible,
 .vr-statusbar-pill:focus-visible {
   outline: 2px solid var(--vr-accent) !important;
   outline-offset: 2px;
@@ -107,7 +109,7 @@
   animation: vr-spin 0.9s linear infinite;
 }
 
-/* ─── Minimal Sync Modal ─── */
+/* ─── Modals (Sync & QR Pairing) ─── */
 .modal.vr-sync-dialog {
   width: min(460px, 94vw);
   padding: 18px 20px calc(18px + env(safe-area-inset-bottom, 0px));
@@ -127,13 +129,12 @@
   color: var(--vr-text);
 }
 
-/* Topology Strip: [ Device ] ⇄ [ Repo • Branch ] */
 .vr-topo-bar {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding-right: 22px; /* Clear Obsidian modal close 'x' button */
+  padding-right: 22px;
 }
 
 .vr-nodes {
@@ -171,7 +172,7 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  max-width: 210px;
+  max-width: 220px;
 }
 
 .vr-link-icon {
@@ -183,6 +184,148 @@
 .vr-link-icon.is-spinning svg {
   color: var(--vr-accent);
   animation: vr-spin 1s linear infinite;
+}
+
+/* Segmented Switcher (Auth Modes & Pairing Tabs) */
+.vr-seg-bar {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+  padding: 4px;
+  border-radius: var(--vr-r-md);
+  background: var(--vr-bg);
+  border: 1px solid var(--vr-border);
+}
+
+.vr-seg-btn {
+  min-height: 36px;
+  border-radius: var(--vr-r-sm);
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--vr-muted);
+  font-size: 0.81rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background var(--vr-t), color var(--vr-t);
+}
+
+.is-mobile .vr-seg-btn {
+  min-height: 44px;
+}
+
+.vr-seg-btn.is-active {
+  background: var(--vr-accent-soft);
+  color: var(--vr-accent);
+  border-color: var(--vr-accent-border);
+}
+
+.vr-seg-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+/* Security Advisory & Public Repo Danger Banners */
+.vr-advisory {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: var(--vr-r-md);
+  background: var(--vr-warn-soft);
+  border: 1px solid var(--vr-warn-border);
+  font-size: 0.79rem;
+  line-height: 1.45;
+  color: var(--vr-text);
+}
+
+.vr-adv-icon {
+  color: var(--vr-warn);
+  flex-shrink: 0;
+  margin-top: 1px;
+}
+
+.vr-danger-banner {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 12px 14px;
+  border-radius: var(--vr-r-md);
+  background: var(--vr-err-soft);
+  border: 1px solid var(--vr-err-border);
+}
+
+.vr-danger-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.86rem;
+  font-weight: 700;
+  color: var(--vr-err);
+}
+
+.vr-danger-desc {
+  font-size: 0.8rem;
+  line-height: 1.45;
+  color: var(--vr-text);
+}
+
+/* GitHub Device Flow Code Card */
+.vr-device-code-box {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 14px;
+  border-radius: var(--vr-r-md);
+  background: var(--vr-bg);
+  border: 1px solid var(--vr-accent-border);
+  text-align: center;
+}
+
+.vr-user-code {
+  font-family: var(--font-monospace);
+  font-size: 1.45rem;
+  font-weight: 800;
+  letter-spacing: 0.12em;
+  color: var(--vr-accent);
+  padding: 6px 14px;
+  border-radius: var(--vr-r-sm);
+  background: var(--vr-accent-soft);
+}
+
+/* QR Pairing Card */
+.vr-qr-wrap {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+}
+
+.vr-qr-frame {
+  padding: 10px;
+  border-radius: var(--vr-r-md);
+  background: #ffffff;
+  border: 1px solid var(--vr-border);
+  display: inline-flex;
+}
+
+.vr-qr-caption {
+  font-size: 0.78rem;
+  color: var(--vr-muted);
+  text-align: center;
+  line-height: 1.4;
+}
+
+.vr-pair-input {
+  width: 100%;
+  min-height: 38px;
+  padding: 6px 10px;
+  border-radius: var(--vr-r-sm);
+  border: 1px solid var(--vr-border);
+  background: var(--vr-bg);
+  color: var(--vr-text);
+  font-family: var(--font-monospace);
+  font-size: 0.8rem;
 }
 
 /* 3-Stage Minimal Track */
@@ -210,10 +353,9 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  font-size: 0.72rem;
+  font-size: 0.73rem;
   font-weight: 600;
   color: var(--vr-faint);
-  letter-spacing: 0.02em;
 }
 
 .vr-stage-step {
@@ -271,13 +413,6 @@
   color: var(--vr-warn);
 }
 
-.vr-sha-tag {
-  font-family: var(--font-monospace);
-  font-size: 0.73rem;
-  font-weight: 500;
-  color: var(--vr-muted);
-}
-
 /* Compact Changed File Feed */
 .vr-file-list {
   display: flex;
@@ -325,7 +460,7 @@
   color: var(--vr-text);
 }
 
-/* Overwrite Undo Rows (Only shown when active-node overwrote newer remote file) */
+/* Restore Strip */
 .vr-overwrite-list {
   display: flex;
   flex-direction: column;
@@ -378,7 +513,7 @@
   }
 }
 
-/* Buttons (>=38px Desktop, >=48px Mobile) */
+/* Accessible Buttons (>=38px Desktop, >=48px Mobile) */
 .vr-btn {
   display: inline-flex;
   align-items: center;
@@ -434,7 +569,6 @@
   background: var(--vr-accent-hover) !important;
 }
 
-/* Footer */
 .vr-footer {
   display: flex;
   align-items: center;
@@ -465,7 +599,7 @@
   cursor: pointer;
 }
 
-/* ─── Settings Tab (Clean Cards + Built-in Guide) ─── */
+/* ─── Settings Tab ─── */
 .vr-settings {
   display: flex;
   flex-direction: column;
@@ -478,6 +612,9 @@
   background: var(--vr-surface);
   border: 1px solid var(--vr-border);
   padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
 }
 
 .vr-card-head {
@@ -485,7 +622,6 @@
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  margin-bottom: 6px;
 }
 
 .vr-card-title {
@@ -533,22 +669,34 @@
 }
 
 .vr-guide-list {
-  margin: 10px 0 2px;
+  margin: 6px 0 2px;
   padding-left: 18px;
-  font-size: 0.83rem;
-  line-height: 1.55;
+  font-size: 0.81rem;
+  line-height: 1.5;
   color: var(--vr-muted);
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 5px;
 }
 
 .vr-guide-list strong {
   color: var(--vr-text);
 }
 
+.vr-inline-create {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-top: 4px;
+  flex-wrap: wrap;
+}
+
+.vr-inline-create input {
+  flex: 1;
+  min-width: 160px;
+}
+
 .vr-health {
-  margin-top: 8px;
   padding: 9px 12px;
   border-radius: var(--vr-r-md);
   font-size: 0.81rem;
@@ -565,4 +713,11 @@
   border-color: var(--vr-err-border);
   background: var(--vr-err-soft);
   color: var(--vr-err);
+}
+
+.vr-disclaimer-note {
+  font-size: 0.74rem;
+  line-height: 1.45;
+  color: var(--vr-muted);
+  padding: 4px 2px;
 }

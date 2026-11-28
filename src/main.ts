@@ -1,12 +1,22 @@
 import { Notice, Platform, Plugin, TFile, normalizePath, requestUrl } from "obsidian";
 import { normalizeVaultPath, parseRepoSlug } from "./crypto-git.ts";
 import {
+  type DeviceFlowPollResult,
+  type DeviceFlowStart,
   GitHubRelayClient,
   type HttpRequestOptions,
   type HttpResponseResult,
   type RepoAccessReport,
-  VaultRelayError
+  type UserRepoSummary,
+  VaultRelayError,
+  createGitHubPrivateRepo,
+  fetchGitHubUser,
+  listGitHubRepos,
+  pollGitHubDeviceFlowToken,
+  startGitHubDeviceFlow
 } from "./github-api.ts";
+import { PairDeviceModal, type PairModalHost } from "./pair-modal.ts";
+import { type PairingPayload, decodePairingInput } from "./qr-svg.ts";
 import { VaultRelaySettingTab } from "./settings.ts";
 import {
   type LocalFileStat,
@@ -59,7 +69,10 @@ async function obsidianHttpTransport(req: HttpRequestOptions): Promise<HttpRespo
   };
 }
 
-export default class VaultRelayPlugin extends Plugin implements SyncPulseModalHost {
+export default class VaultRelayPlugin
+  extends Plugin
+  implements SyncPulseModalHost, PairModalHost
+{
   dataState: VaultRelayData = { ...DEFAULT_VAULT_RELAY_DATA };
   deviceConfig: DeviceLocalConfig = createDefaultDeviceConfig(Platform.isMobile);
 
@@ -119,6 +132,23 @@ export default class VaultRelayPlugin extends Plugin implements SyncPulseModalHo
       callback: () => this.openSyncPulseModal(false)
     });
 
+    this.addCommand({
+      id: "pair-device",
+      name: "Pair another device (QR / Code)",
+      callback: () => this.openPairModal()
+    });
+
+    // Native Obsidian URI Handler for 1-scan mobile QR pairing: obsidian://vault-relay-pair?d=...
+    this.registerObsidianProtocolHandler("vault-relay-pair", async (params) => {
+      if (!params.d) return;
+      const decoded = decodePairingInput(String(params.d));
+      if (!decoded) {
+        new Notice("Vault Relay: Invalid pairing QR link.");
+        return;
+      }
+      await this.applyPairingPayload(decoded);
+    });
+
     this.addSettingTab(new VaultRelaySettingTab(this.app, this));
 
     this.registerEvent(this.app.vault.on("create", () => this.onLocalVaultActivity()));
@@ -140,7 +170,8 @@ export default class VaultRelayPlugin extends Plugin implements SyncPulseModalHo
       if (
         this.deviceConfig.triggerMode === "smart-auto" &&
         this.deviceConfig.autoPullOnOpen &&
-        this.isConfigured()
+        this.isConfigured() &&
+        !this.isPublicRepoBlocked()
       ) {
         this.lastAutoResumeAt = Date.now();
         void this.executeSync({ silentBackground: true });
@@ -178,6 +209,7 @@ export default class VaultRelayPlugin extends Plugin implements SyncPulseModalHo
       this.deviceConfig.triggerMode !== "smart-auto" ||
       !this.deviceConfig.autoPullOnOpen ||
       !this.isConfigured() ||
+      this.isPublicRepoBlocked() ||
       this.snapshot.running
     ) {
       return;
@@ -196,7 +228,11 @@ export default class VaultRelayPlugin extends Plugin implements SyncPulseModalHo
       void this.refreshPendingCountQuietly();
     }, 1200);
 
-    if (this.deviceConfig.triggerMode === "smart-auto" && this.isConfigured()) {
+    if (
+      this.deviceConfig.triggerMode === "smart-auto" &&
+      this.isConfigured() &&
+      !this.isPublicRepoBlocked()
+    ) {
       if (this.autoPushTimer !== null) clearTimeout(this.autoPushTimer);
       const waitMs = Math.max(10, this.deviceConfig.autoPushIdleSec) * 1000;
       this.autoPushTimer = setTimeout(() => {
@@ -227,9 +263,15 @@ export default class VaultRelayPlugin extends Plugin implements SyncPulseModalHo
 
     const defaults = createDefaultDeviceConfig(Platform.isMobile);
     const savedDevice = this.app.loadLocalStorage(DEVICE_STORAGE_KEY) as Partial<DeviceLocalConfig> | null;
+    // Preserve manual-pat mode seamlessly for upgrading v2 users who already saved a PAT without OAuth login
+    const inferredMethod =
+      savedDevice?.authMethod ??
+      (savedDevice?.pat && !savedDevice?.githubUserLogin ? "manual-pat" : "oauth-device");
+
     this.deviceConfig = {
       ...defaults,
-      ...(savedDevice || {})
+      ...(savedDevice || {}),
+      authMethod: inferredMethod
     };
   }
 
@@ -248,7 +290,96 @@ export default class VaultRelayPlugin extends Plugin implements SyncPulseModalHo
     this.dataState.recentOverwrites = [];
     await this.persistVaultData();
     await this.refreshPendingCountQuietly();
-    new Notice("Sync baseline cache reset.");
+    new Notice("Sync index rebuilt.");
+  }
+
+  // ─── OAuth Device Flow & Repository Discovery Helpers ───
+
+  async beginDeviceFlow(): Promise<DeviceFlowStart> {
+    return startGitHubDeviceFlow(this.deviceConfig.oauthClientId, obsidianHttpTransport);
+  }
+
+  async pollDeviceFlowStep(deviceCode: string): Promise<DeviceFlowPollResult> {
+    const res = await pollGitHubDeviceFlowToken(
+      this.deviceConfig.oauthClientId,
+      deviceCode,
+      obsidianHttpTransport
+    );
+    if (res.status === "authorized") {
+      this.deviceConfig.pat = res.accessToken;
+      try {
+        this.deviceConfig.githubUserLogin = await fetchGitHubUser(
+          res.accessToken,
+          obsidianHttpTransport
+        );
+      } catch {
+        this.deviceConfig.githubUserLogin = "GitHub User";
+      }
+      this.saveDeviceConfig();
+      this.refreshStatusPill();
+    }
+    return res;
+  }
+
+  async fetchAccessibleRepos(): Promise<UserRepoSummary[]> {
+    return listGitHubRepos(this.deviceConfig.pat, obsidianHttpTransport);
+  }
+
+  async createNewPrivateVaultRepo(name: string): Promise<UserRepoSummary> {
+    return createGitHubPrivateRepo(name, this.deviceConfig.pat, obsidianHttpTransport);
+  }
+
+  // ─── PairModalHost ───
+
+  openPairModal(mode?: "send" | "receive"): void {
+    new PairDeviceModal(this.app, this, mode).open();
+  }
+
+  canExportPairing(): boolean {
+    return this.isConfigured();
+  }
+
+  buildPairingPayload(): PairingPayload {
+    return {
+      repo: this.dataState.repo,
+      branch: this.dataState.branch,
+      customBranchLocked: this.dataState.customBranchLocked,
+      authMethod: this.deviceConfig.authMethod,
+      oauthClientId: this.deviceConfig.oauthClientId,
+      pat: this.deviceConfig.pat
+    };
+  }
+
+  async applyPairingPayload(payload: PairingPayload): Promise<void> {
+    const parsedSlug = parseRepoSlug(payload.repo);
+    if (!parsedSlug) {
+      throw new VaultRelayError("not-found", "Pairing code contains an invalid repository name.");
+    }
+    if (this.dataState.repo && this.dataState.repo !== parsedSlug.normalized) {
+      this.dataState.lastSyncedSha = {};
+      this.dataState.uploadedBlobCache = {};
+      this.dataState.recentOverwrites = [];
+      this.dataState.lastKnownPrivate = null;
+    }
+    this.dataState.repo = parsedSlug.normalized;
+    this.dataState.branch = payload.branch || "main";
+    this.dataState.customBranchLocked = payload.customBranchLocked;
+    await this.persistVaultData();
+
+    this.deviceConfig.authMethod = payload.authMethod;
+    if (payload.oauthClientId) {
+      this.deviceConfig.oauthClientId = payload.oauthClientId;
+    }
+    this.deviceConfig.pat = payload.pat;
+    this.saveDeviceConfig();
+
+    try {
+      const report = await this.verifyConnection();
+      new Notice(`Vault Relay: Paired with '${report.fullName}' (${this.dataState.branch}).`);
+    } catch {
+      new Notice(`Vault Relay: Paired credentials saved for '${this.dataState.repo}'.`);
+    }
+    this.refreshStatusPill();
   }
 
   // ─── SyncPulseModalHost ───
@@ -259,6 +390,14 @@ export default class VaultRelayPlugin extends Plugin implements SyncPulseModalHo
 
   getBranchLabel(): string {
     return this.dataState.branch || "main";
+  }
+
+  isCustomBranchLocked(): boolean {
+    return this.dataState.customBranchLocked;
+  }
+
+  isPublicRepoBlocked(): boolean {
+    return this.dataState.lastKnownPrivate === false && !this.dataState.allowPublicRepo;
   }
 
   getDeviceConfig(): DeviceLocalConfig {
@@ -319,10 +458,10 @@ export default class VaultRelayPlugin extends Plugin implements SyncPulseModalHo
       });
       if (restored) {
         this.snapshot.overwrites = this.snapshot.overwrites.filter((o) => o.id !== overwriteId);
-        new Notice(`Restored '${restored.path}' from GitHub.`);
+        new Notice(`Restored '${restored.path}'.`);
       }
     } catch (err) {
-      new Notice(`Undo failed: ${err instanceof Error ? err.message : String(err)}`);
+      new Notice(`Restore failed: ${err instanceof Error ? err.message : String(err)}`);
     } finally {
       this.isMutatingDisk = false;
       await this.refreshPendingCountQuietly();
@@ -350,29 +489,45 @@ export default class VaultRelayPlugin extends Plugin implements SyncPulseModalHo
   private buildGitHubClient(): GitHubRelayClient {
     const parsed = parseRepoSlug(this.dataState.repo);
     if (!parsed) {
-      throw new VaultRelayError("not-found", "Invalid owner/repo format");
+      throw new VaultRelayError("not-found", "Enter a valid owner/repo repository");
     }
     if (!this.deviceConfig.pat.trim()) {
-      throw new VaultRelayError("auth", "Missing Access Token");
+      throw new VaultRelayError("auth", "Connect your GitHub account or token first");
     }
     return new GitHubRelayClient({
       owner: parsed.owner,
       repo: parsed.repo,
       branch: this.dataState.branch || "main",
+      customBranchLocked: this.dataState.customBranchLocked,
+      allowPublicRepo: this.dataState.allowPublicRepo,
       pat: this.deviceConfig.pat,
       transport: obsidianHttpTransport
     });
   }
 
   async verifyConnection(): Promise<RepoAccessReport> {
-    return this.buildGitHubClient().verifyRepoAccess();
+    const report = await this.buildGitHubClient().verifyRepoAccess();
+    this.dataState.lastKnownPrivate = report.isPrivate;
+    if (!this.dataState.customBranchLocked && report.defaultBranch) {
+      this.dataState.branch = report.defaultBranch;
+    }
+    await this.persistVaultData();
+    this.refreshStatusPill();
+
+    if (!report.isPrivate && !this.dataState.allowPublicRepo) {
+      throw new VaultRelayError(
+        "public-repo-blocked",
+        `'${report.fullName}' is a Public repository — blocked to protect your private notes.`
+      );
+    }
+    return report;
   }
 
   async executeSync(opts: { silentBackground: boolean }): Promise<void> {
     if (this.snapshot.running) return;
     if (!this.isConfigured()) {
       if (!opts.silentBackground) {
-        new Notice("Configure Repository & Access Token in Vault Relay settings.");
+        new Notice("Set up your GitHub account and repository in Vault Relay settings.");
       }
       return;
     }
@@ -406,7 +561,7 @@ export default class VaultRelayPlugin extends Plugin implements SyncPulseModalHo
       if (opts.silentBackground) {
         if (finalSnap.overwrites.length > 0) {
           new Notice(
-            `Vault Relay: Overwrote ${finalSnap.overwrites.length} file(s) — open Vault Relay to Undo if needed.`
+            `Vault Relay: Replaced ${finalSnap.overwrites.length} cloud note(s) — open Vault Relay to Restore if needed.`
           );
         } else if (finalSnap.changes.length > 0) {
           new Notice(`Vault Relay: ${this.dataState.lastSyncSummary}`);
@@ -441,14 +596,18 @@ export default class VaultRelayPlugin extends Plugin implements SyncPulseModalHo
 
   refreshStatusPill(): void {
     const owCount = this.dataState.recentOverwrites.length;
+    const pubBlocked = this.isPublicRepoBlocked();
+
     if (this.ribbonIconEl) {
       const tip = !this.isConfigured()
-        ? "Vault Relay: Not configured"
-        : this.snapshot.running
-          ? "Vault Relay: Syncing..."
-          : this.pendingLocalChanges > 0
-            ? `Vault Relay: ${this.pendingLocalChanges} pending`
-            : "Vault Relay: Up to date";
+        ? "Vault Relay: Set up"
+        : pubBlocked
+          ? "Vault Relay: Public repo blocked"
+          : this.snapshot.running
+            ? "Vault Relay: Syncing..."
+            : this.pendingLocalChanges > 0
+              ? `Vault Relay: ${this.pendingLocalChanges} unsaved`
+              : "Vault Relay: All notes synced";
       this.ribbonIconEl.setAttribute("aria-label", tip);
     }
 
@@ -457,7 +616,13 @@ export default class VaultRelayPlugin extends Plugin implements SyncPulseModalHo
     this.statusDotEl.className = "vr-dot";
     if (!this.isConfigured()) {
       this.statusDotEl.addClass("is-dirty");
-      this.statusTextEl.setText("Vault Relay • Setup");
+      this.statusTextEl.setText("Vault Relay • Set up");
+      return;
+    }
+
+    if (pubBlocked) {
+      this.statusDotEl.addClass("is-error");
+      this.statusTextEl.setText("Vault Relay • Public blocked");
       return;
     }
 

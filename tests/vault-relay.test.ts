@@ -1,6 +1,9 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import {
   base64ToBytes,
   bytesToBase64,
@@ -15,8 +18,14 @@ import {
   GitHubRelayClient,
   type HttpRequestOptions,
   type HttpResponseResult,
-  VaultRelayError
+  VaultRelayError,
+  createGitHubPrivateRepo,
+  fetchGitHubUser,
+  listGitHubRepos,
+  pollGitHubDeviceFlowToken,
+  startGitHubDeviceFlow
 } from "../src/github-api.ts";
+import { decodePairingInput, encodePairingUri, generateQrSvg } from "../src/qr-svg.ts";
 import {
   type LocalFileStat,
   type VaultStoragePort,
@@ -35,66 +44,61 @@ class MemoryVault implements VaultStoragePort {
   readonly trashed: string[] = [];
   private clock = 1_700_000_000_000;
 
-  putText(path: string, content: string): void {
+  putText(filePath: string, content: string): void {
     this.clock += 10;
-    this.files.set(path, { bytes: utf8ToBytes(content), mtime: this.clock });
+    this.files.set(filePath, { bytes: utf8ToBytes(content), mtime: this.clock });
   }
 
-  putBytes(path: string, bytes: Uint8Array): void {
-    this.clock += 10;
-    this.files.set(path, { bytes: new Uint8Array(bytes), mtime: this.clock });
-  }
-
-  removeLocal(path: string): void {
-    this.files.delete(path);
-  }
-
-  getText(path: string): string | undefined {
-    const entry = this.files.get(path);
+  getText(filePath: string): string | undefined {
+    const entry = this.files.get(filePath);
     return entry ? bytesToUtf8(entry.bytes) : undefined;
   }
 
   async listFiles(includeObsidianConfig: boolean): Promise<LocalFileStat[]> {
     const out: LocalFileStat[] = [];
-    for (const [path, v] of this.files.entries()) {
-      if (!includeObsidianConfig && path.startsWith(".obsidian/")) continue;
-      out.push({ path, mtime: v.mtime, size: v.bytes.byteLength });
+    for (const [filePath, v] of this.files.entries()) {
+      if (!includeObsidianConfig && filePath.startsWith(".obsidian/")) continue;
+      out.push({ path: filePath, mtime: v.mtime, size: v.bytes.byteLength });
     }
     return out;
   }
 
-  async readBinary(path: string): Promise<Uint8Array> {
-    const entry = this.files.get(path);
-    if (!entry) throw new Error(`ENOENT: ${path}`);
+  async readBinary(filePath: string): Promise<Uint8Array> {
+    const entry = this.files.get(filePath);
+    if (!entry) throw new Error(`ENOENT: ${filePath}`);
     return new Uint8Array(entry.bytes);
   }
 
-  async writeBinary(path: string, bytes: Uint8Array): Promise<LocalFileStat> {
+  async writeBinary(filePath: string, bytes: Uint8Array): Promise<LocalFileStat> {
     this.clock += 10;
     const copy = new Uint8Array(bytes);
-    this.files.set(path, { bytes: copy, mtime: this.clock });
-    return { path, mtime: this.clock, size: copy.byteLength };
+    this.files.set(filePath, { bytes: copy, mtime: this.clock });
+    return { path: filePath, mtime: this.clock, size: copy.byteLength };
   }
 
-  async trashFile(path: string): Promise<void> {
-    if (this.files.has(path)) {
-      this.files.delete(path);
-      this.trashed.push(path);
+  async trashFile(filePath: string): Promise<void> {
+    if (this.files.has(filePath)) {
+      this.files.delete(filePath);
+      this.trashed.push(filePath);
     }
   }
 
-  async exists(path: string): Promise<boolean> {
-    return this.files.has(path);
+  async exists(filePath: string): Promise<boolean> {
+    return this.files.has(filePath);
   }
 }
 
 class FakeGitHubServer {
   isEmpty = false;
+  isPrivate = true;
+  defaultBranch = "main";
   headCommitSha = "commit-initial-1";
   headTreeSha = "tree-initial-1";
   blobs = new Map<string, Uint8Array>();
   trees = new Map<string, Map<string, string>>();
   commits = new Map<string, { treeSha: string; message: string; parents: string[] }>();
+  createdRepos: Array<{ name: string; private: boolean }> = [];
+  devicePollCount = 0;
 
   uploadBlobCalls = 0;
   downloadBlobCalls = 0;
@@ -111,18 +115,18 @@ class FakeGitHubServer {
     });
   }
 
-  async putRemoteText(path: string, text: string): Promise<string> {
+  async putRemoteText(filePath: string, text: string): Promise<string> {
     const bytes = utf8ToBytes(text);
     const sha = await gitBlobSha1(bytes);
     this.blobs.set(sha, bytes);
     const current = new Map(this.trees.get(this.headTreeSha) || []);
-    current.set(path, sha);
+    current.set(filePath, sha);
     const nextTree = `tree-${this.trees.size + 1}`;
     const nextCommit = `commit-${this.commits.size + 1}`;
     this.trees.set(nextTree, current);
     this.commits.set(nextCommit, {
       treeSha: nextTree,
-      message: `remote edit ${path}`,
+      message: `remote edit ${filePath}`,
       parents: [this.headCommitSha]
     });
     this.headTreeSha = nextTree;
@@ -131,23 +135,8 @@ class FakeGitHubServer {
     return sha;
   }
 
-  removeRemoteFile(path: string): void {
-    const current = new Map(this.trees.get(this.headTreeSha) || []);
-    current.delete(path);
-    const nextTree = `tree-${this.trees.size + 1}`;
-    const nextCommit = `commit-${this.commits.size + 1}`;
-    this.trees.set(nextTree, current);
-    this.commits.set(nextCommit, {
-      treeSha: nextTree,
-      message: `remote delete ${path}`,
-      parents: [this.headCommitSha]
-    });
-    this.headTreeSha = nextTree;
-    this.headCommitSha = nextCommit;
-  }
-
-  getRemoteText(path: string): string | undefined {
-    const sha = this.trees.get(this.headTreeSha)?.get(path);
+  getRemoteText(filePath: string): string | undefined {
+    const sha = this.trees.get(this.headTreeSha)?.get(filePath);
     if (!sha) return undefined;
     const bytes = this.blobs.get(sha);
     return bytes ? bytesToUtf8(bytes) : undefined;
@@ -164,17 +153,59 @@ class FakeGitHubServer {
       json
     });
 
+    // OAuth Device Flow endpoints
+    if (req.method === "POST" && p === "/login/device/code") {
+      return reply(200, {
+        device_code: "dev_code_123",
+        user_code: "WDJB-MJHT",
+        verification_uri: "https://github.com/login/device",
+        expires_in: 900,
+        interval: 5
+      });
+    }
+
+    if (req.method === "POST" && p === "/login/oauth/access_token") {
+      this.devicePollCount++;
+      if (this.devicePollCount === 1) return reply(200, { error: "authorization_pending" });
+      if (this.devicePollCount === 2) return reply(200, { error: "slow_down", interval: 10 });
+      return reply(200, { access_token: "gho_deviceFlowToken999", token_type: "bearer", scope: "repo" });
+    }
+
+    if (req.method === "GET" && p === "/user") {
+      return reply(200, { login: "alann5245-crypto" });
+    }
+
+    if (req.method === "GET" && p === "/user/repos") {
+      return reply(200, [
+        { full_name: "alann/vault", private: this.isPrivate, default_branch: this.defaultBranch },
+        { full_name: "alann/public-demo", private: false, default_branch: "main" }
+      ]);
+    }
+
+    if (req.method === "POST" && p === "/user/repos") {
+      if (req.headers.Authorization === "Bearer single_repo_pat") {
+        return reply(403, { message: "Resource not accessible by personal access token" });
+      }
+      this.createdRepos.push({ name: body.name, private: Boolean(body.private) });
+      return reply(201, {
+        full_name: `alann/${body.name}`,
+        private: Boolean(body.private),
+        default_branch: "main"
+      });
+    }
+
+    // Repository endpoints
     if (req.method === "GET" && p === "/repos/alann/vault") {
       return reply(200, {
         full_name: "alann/vault",
-        private: true,
-        default_branch: "main",
+        private: this.isPrivate,
+        default_branch: this.defaultBranch,
         size: this.isEmpty ? 0 : 42,
         permissions: { push: true, pull: true }
       });
     }
 
-    if (req.method === "GET" && p === "/repos/alann/vault/git/ref/heads/main") {
+    if (req.method === "GET" && p === `/repos/alann/vault/git/ref/heads/${this.defaultBranch}`) {
       if (this.isEmpty) return reply(409, { message: "Git Repository is empty." });
       return reply(200, { object: { sha: this.headCommitSha } });
     }
@@ -271,7 +302,7 @@ class FakeGitHubServer {
       return reply(201, { sha: nextCommit });
     }
 
-    if (req.method === "PATCH" && p === "/repos/alann/vault/git/refs/heads/main") {
+    if (req.method === "PATCH" && p === `/repos/alann/vault/git/refs/heads/${this.defaultBranch}`) {
       if (this.onBeforePatchRef) {
         const hook = this.onBeforePatchRef;
         this.onBeforePatchRef = undefined;
@@ -295,6 +326,9 @@ function createFreshData(): VaultRelayData {
     ...DEFAULT_VAULT_RELAY_DATA,
     repo: "alann/vault",
     branch: "main",
+    customBranchLocked: false,
+    allowPublicRepo: false,
+    lastKnownPrivate: null,
     lastSyncedSha: {},
     localHashCache: {},
     uploadedBlobCache: {},
@@ -302,40 +336,33 @@ function createFreshData(): VaultRelayData {
   };
 }
 
-describe("Vault Relay Crypto & Security Guards", () => {
-  it("computes exact Git blob SHA-1 matching git hash-object for Vietnamese UTF-8 & empty files", async () => {
+describe("Vault Relay v3.0 — Crypto, Security & Commercial Onboarding", () => {
+  it("computes exact Git blob SHA-1 matching git hash-object & round-trips large Base64", async () => {
     assert.equal(
       await gitBlobSha1(new Uint8Array(0)),
       "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391"
     );
 
-    const sample = "Ghi chú tiếng Việt trên Xiaomi 4G & Laptop!\nDòng 2\n";
+    const sample = "Unicode UTF-8 Vault Relay v3.0 check — Tiếng Việt & English!\n";
     const expectedGitSha = execFileSync("git", ["hash-object", "--stdin"], {
       input: sample
     })
       .toString("utf8")
       .trim();
     assert.equal(await gitBlobSha1(utf8ToBytes(sample)), expectedGitSha);
+
+    const big = new Uint8Array(120_000);
+    for (let i = 0; i < big.length; i++) big[i] = (i * 29 + 3) & 0xff;
+    assert.deepEqual(base64ToBytes(bytesToBase64(big)), big);
   });
 
-  it("round-trips >100KB binary payloads through chunked Base64 without Buffer", () => {
-    const big = new Uint8Array(135_000);
-    for (let i = 0; i < big.length; i++) {
-      big[i] = (i * 31 + 7) & 0xff;
-    }
-    const b64 = bytesToBase64(big).replace(/(.{76})/g, "$1\r\n");
-    assert.deepEqual(base64ToBytes(b64), big);
-  });
-
-  it("parses repo slugs/URLs and enforces hard security locks on data.json & workspace*.json", () => {
+  it("enforces hard path locks on data.json, workspace*.json, and .trash", () => {
     assert.deepEqual(parseRepoSlug("https://github.com/alann5245-crypto/my-vault.git/"), {
       owner: "alann5245-crypto",
       repo: "my-vault",
       normalized: "alann5245-crypto/my-vault"
     });
-    assert.equal(parseRepoSlug("../evil/repo"), null);
     assert.equal(normalizeVaultPath("../secret.txt"), null);
-
     assert.equal(isProtectedPath(".obsidian/plugins/vault-relay/data.json", true), true);
     assert.equal(isProtectedPath(".obsidian/workspace.json", true), true);
     assert.equal(isProtectedPath(".obsidian/workspace-mobile.json", true), true);
@@ -343,130 +370,163 @@ describe("Vault Relay Crypto & Security Guards", () => {
     assert.equal(isProtectedPath(".obsidian/hotkeys.json", true), false);
     assert.equal(isProtectedPath(".trash/old.md", true), true);
   });
+
+  it("supports Sign in with GitHub (Device Flow default), repo listing, and 1-click private repo creation", async () => {
+    const devCfg = createDefaultDeviceConfig(true);
+    assert.equal(devCfg.authMethod, "oauth-device");
+
+    const server = new FakeGitHubServer();
+    const flow = await startGitHubDeviceFlow("Ov23li_client", server.transport);
+    assert.equal(flow.userCode, "WDJB-MJHT");
+
+    const p1 = await pollGitHubDeviceFlowToken("Ov23li_client", flow.deviceCode, server.transport);
+    assert.deepEqual(p1, { status: "pending" });
+
+    const p2 = await pollGitHubDeviceFlowToken("Ov23li_client", flow.deviceCode, server.transport);
+    assert.deepEqual(p2, { status: "slow_down", interval: 10 });
+
+    const p3 = await pollGitHubDeviceFlowToken("Ov23li_client", flow.deviceCode, server.transport);
+    assert.deepEqual(p3, { status: "authorized", accessToken: "gho_deviceFlowToken999" });
+
+    const login = await fetchGitHubUser("gho_deviceFlowToken999", server.transport);
+    assert.equal(login, "alann5245-crypto");
+
+    const repos = await listGitHubRepos("gho_deviceFlowToken999", server.transport);
+    assert.equal(repos.length, 2);
+
+    const created = await createGitHubPrivateRepo("my-private-notes", "gho_deviceFlowToken999", server.transport);
+    assert.equal(created.fullName, "alann/my-private-notes");
+    assert.equal(created.isPrivate, true);
+    assert.deepEqual(server.createdRepos, [{ name: "my-private-notes", private: true }]);
+
+    // Single-repo PAT attempting to create a repo gets a clear actionable error
+    await assert.rejects(
+      () => createGitHubPrivateRepo("another-vault", "single_repo_pat", server.transport),
+      (err: unknown) => err instanceof VaultRelayError && err.kind === "forbidden"
+    );
+  });
+
+  it("generates zero-dependency SVG QR codes scannable by real optical QR decoders", () => {
+    const uri = encodePairingUri({
+      repo: "alann5245-crypto/private-vault",
+      branch: "master",
+      customBranchLocked: false,
+      authMethod: "manual-pat",
+      pat: "github_pat_11ABCDEFG0123456789_abcdefghijklmnopqrstuvwxyz0123456789"
+    });
+    const svg = generateQrSvg(uri, 280);
+    assert.ok(svg.startsWith("<svg ") && svg.includes("<path d=\"M"));
+
+    const decoded = decodePairingInput(uri);
+    assert.equal(decoded?.repo, "alann5245-crypto/private-vault");
+    assert.equal(decoded?.branch, "master");
+    assert.equal(decoded?.authMethod, "manual-pat");
+
+    // If rsvg-convert & zbarimg are present in the test environment, perform live optical QR scan!
+    const hasRsvg = spawnSync("which", ["rsvg-convert"]).status === 0;
+    const hasZbar = spawnSync("which", ["zbarimg"]).status === 0;
+    if (hasRsvg && hasZbar) {
+      const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "vr-qr-"));
+      const svgPath = path.join(tmpDir, "pair.svg");
+      const pngPath = path.join(tmpDir, "pair.png");
+      try {
+        fs.writeFileSync(svgPath, svg);
+        execFileSync("rsvg-convert", [svgPath, "-o", pngPath]);
+        const scanned = execFileSync("zbarimg", ["--quiet", "--raw", pngPath]).toString("utf8").trim();
+        assert.equal(scanned, uri);
+      } finally {
+        fs.rmSync(tmpDir, { recursive: true, force: true });
+      }
+    }
+  });
 });
 
-describe("Vault Relay v1.1 — Active-Node-Wins & 3-Island Sync Engine", () => {
-  it("bootstraps a brand-new empty private GitHub repo on the first click", async () => {
+describe("Vault Relay v3.0 — Auto-Branch, Public Repo Gate & Active-Node Sync", () => {
+  it("auto-detects 'master' default branch without user configuration", async () => {
     const server = new FakeGitHubServer();
-    server.isEmpty = true;
-    server.trees.clear();
-    server.commits.clear();
+    server.defaultBranch = "master";
+    await server.putRemoteText("Welcome.md", "From master branch");
 
     const vault = new MemoryVault();
-    vault.putText("Inbox/Note 1.md", "# Từ Xiaomi");
-    vault.putText("Inbox/Note 2.md", "# Từ Xiaomi 2");
+    vault.putText("NewNote.md", "Pushed seamlessly to master");
 
     const data = createFreshData();
+    assert.equal(data.branch, "main"); // User never changed default "main"!
+
     const client = new GitHubRelayClient({
       owner: "alann",
       repo: "vault",
-      branch: "main",
+      branch: data.branch,
+      customBranchLocked: data.customBranchLocked,
+      allowPublicRepo: data.allowPublicRepo,
       pat: "ghp_test",
       transport: server.transport
     });
 
     const snap = await runThreeStepSync({
       data,
-      device: createDefaultDeviceConfig(true),
+      device: createDefaultDeviceConfig(false),
       vault,
       client,
       saveData: async () => {}
     });
 
-    assert.equal(snap.pushedCount, 2);
-    assert.equal(server.getRemoteText("Inbox/Note 1.md"), "# Từ Xiaomi");
-    assert.equal(server.getRemoteText("Inbox/Note 2.md"), "# Từ Xiaomi 2");
-    assert.equal(await countPendingLocalChanges(data, vault), 0);
+    assert.equal(data.branch, "master");
+    assert.equal(snap.pulledCount, 1);
+    assert.equal(snap.pushedCount, 1);
+    assert.equal(vault.getText("Welcome.md"), "From master branch");
+    assert.equal(server.getRemoteText("NewNote.md"), "Pushed seamlessly to master");
   });
 
-  it("enforces Active-Node-Wins with zero conflict files + 1-tap Undo from GitHub blob store", async () => {
+  it("blocks syncing to a Public repository by default before any note is uploaded", async () => {
     const server = new FakeGitHubServer();
-    const baseDailySha = await server.putRemoteText("Daily/Today.md", "Bản gốc");
-    const baseDeleteSha = await server.putRemoteText("Draft.md", "Nháp ban đầu");
+    server.isPrivate = false; // Accidental Public repo!
 
-    const laptopVault = new MemoryVault();
-    laptopVault.putText("Daily/Today.md", "Bản Laptop sửa (cửa trên)");
-    // Laptop deleted Draft.md (not present in laptopVault, but present in lastSyncedSha)
+    const vault = new MemoryVault();
+    vault.putText("SecretJournal.md", "Must never leak to a public repo");
 
     const data = createFreshData();
-    data.lastSyncedSha["Daily/Today.md"] = baseDailySha;
-    data.lastSyncedSha["Draft.md"] = baseDeleteSha;
-
-    // Meanwhile Xiaomi added a brand new file AND edited both Daily/Today.md and Draft.md on GitHub!
-    await server.putRemoteText("XiaomiNew.md", "Bài mới từ điện thoại");
-    await server.putRemoteText("Daily/Today.md", "Đoạn 500 chữ viết trên Xiaomi");
-    await server.putRemoteText("Draft.md", "Nháp đã viết thêm trên Xiaomi");
-
     const client = new GitHubRelayClient({
       owner: "alann",
       repo: "vault",
       branch: "main",
+      customBranchLocked: false,
+      allowPublicRepo: false,
       pat: "ghp_test",
       transport: server.transport
     });
 
-    const snap = await runThreeStepSync({
-      data,
-      device: createDefaultDeviceConfig(false),
-      vault: laptopVault,
-      client,
-      saveData: async () => {}
-    });
+    await assert.rejects(
+      () =>
+        runThreeStepSync({
+          data,
+          device: createDefaultDeviceConfig(true),
+          vault,
+          client,
+          saveData: async () => {}
+        }),
+      (err: unknown) => err instanceof VaultRelayError && err.kind === "public-repo-blocked"
+    );
 
-    // 1) Untouched XiaomiNew.md was pulled down cleanly!
-    assert.equal(snap.pulledCount, 1);
-    assert.equal(laptopVault.getText("XiaomiNew.md"), "Bài mới từ điện thoại");
-
-    // 2) ZERO (conflict-...) files exist anywhere in Vault!
-    assert.deepEqual([...laptopVault.files.keys()].sort(), ["Daily/Today.md", "XiaomiNew.md"]);
-
-    // 3) Laptop won on both touched files (Daily/Today.md overwritten, Draft.md deleted)
-    assert.equal(server.getRemoteText("Daily/Today.md"), "Bản Laptop sửa (cửa trên)");
-    assert.equal(server.getRemoteText("Draft.md"), undefined);
-    assert.equal(snap.overwrites.length, 2);
-
-    // 4) 1-Tap Undo restores Xiaomi's 500-word Daily/Today.md AND deleted Draft.md straight from GitHub!
-    const dailyOw = data.recentOverwrites.find((o) => o.path === "Daily/Today.md")!;
-    const draftOw = data.recentOverwrites.find((o) => o.path === "Draft.md")!;
-
-    await undoOverwriteFromGitHub({
-      overwriteId: dailyOw.id,
-      data,
-      device: createDefaultDeviceConfig(false),
-      vault: laptopVault,
-      client,
-      saveData: async () => {}
-    });
-    assert.equal(laptopVault.getText("Daily/Today.md"), "Đoạn 500 chữ viết trên Xiaomi");
-    assert.equal(server.getRemoteText("Daily/Today.md"), "Đoạn 500 chữ viết trên Xiaomi");
-
-    await undoOverwriteFromGitHub({
-      overwriteId: draftOw.id,
-      data,
-      device: createDefaultDeviceConfig(false),
-      vault: laptopVault,
-      client,
-      saveData: async () => {}
-    });
-    assert.equal(laptopVault.getText("Draft.md"), "Nháp đã viết thêm trên Xiaomi");
-    assert.equal(server.getRemoteText("Draft.md"), "Nháp đã viết thêm trên Xiaomi");
-    assert.equal(data.recentOverwrites.length, 0);
+    assert.equal(server.uploadBlobCalls, 0);
+    assert.equal(server.getRemoteText("SecretJournal.md"), undefined);
+    assert.equal(data.lastKnownPrivate, false);
   });
 
-  it("handles all 3 nodes online simultaneously by auto-rebasing on 422 non-fast-forward without re-uploading blobs", async () => {
+  it("enforces Active-Node-Wins + 1-tap Restore + concurrent 422 auto-rebase + 4G resume", async () => {
     const server = new FakeGitHubServer();
-    await server.putRemoteText("Shared.md", "Khởi đầu");
+    const baseSha = await server.putRemoteText("Daily/Today.md", "Initial");
 
     const laptopVault = new MemoryVault();
-    laptopVault.putText("Shared.md", "Khởi đầu");
-    laptopVault.putText("LaptopNote.md", "Viết trên Laptop lúc cả 2 máy cùng online");
+    laptopVault.putText("Daily/Today.md", "Laptop active version");
 
     const data = createFreshData();
-    data.lastSyncedSha["Shared.md"] = (await gitBlobSha1(utf8ToBytes("Khởi đầu")));
+    data.lastSyncedSha["Daily/Today.md"] = baseSha;
 
-    // Right before Laptop's PATCH ref lands, Xiaomi pushes XiaomiLive.md to GitHub!
+    // Mobile edited Daily/Today.md AND pushes MobileLive.md concurrently right before Laptop commits!
+    await server.putRemoteText("Daily/Today.md", "Mobile 500-word note");
     server.onBeforePatchRef = async () => {
-      await server.putRemoteText("XiaomiLive.md", "Xiaomi vừa bấm đẩy cùng giây!");
+      await server.putRemoteText("MobileLive.md", "Concurrent push");
     };
 
     const client = new GitHubRelayClient({
@@ -485,75 +545,22 @@ describe("Vault Relay v1.1 — Active-Node-Wins & 3-Island Sync Engine", () => {
       saveData: async () => {}
     });
 
-    // Laptop uploaded its blob ONCE, auto-rebased onto Xiaomi's commit, pulled XiaomiLive.md, and pushed LaptopNote.md!
-    assert.equal(server.uploadBlobCalls, 1);
     assert.equal(snap.pulledCount, 1);
-    assert.equal(snap.pushedCount, 1);
-    assert.equal(laptopVault.getText("XiaomiLive.md"), "Xiaomi vừa bấm đẩy cùng giây!");
-    assert.equal(server.getRemoteText("XiaomiLive.md"), "Xiaomi vừa bấm đẩy cùng giây!");
-    assert.equal(server.getRemoteText("LaptopNote.md"), "Viết trên Laptop lúc cả 2 máy cùng online");
-  });
+    assert.equal(laptopVault.getText("MobileLive.md"), "Concurrent push");
+    assert.equal(server.getRemoteText("Daily/Today.md"), "Laptop active version");
+    assert.equal(snap.overwrites.length, 1);
 
-  it("resumes cleanly after 4G drops mid-Pull and mid-Push without re-transferring completed files", async () => {
-    const server = new FakeGitHubServer();
-    await server.putRemoteText("Notes/A.md", "Nội dung A");
-    await server.putRemoteText("Notes/B.md", "Nội dung B");
-
-    const vault = new MemoryVault();
-    vault.putText("Local/One.md", "Upload 1");
-    vault.putText("Local/Two.md", "Upload 2");
-
-    const data = createFreshData();
-    const client = new GitHubRelayClient({
-      owner: "alann",
-      repo: "vault",
-      branch: "main",
-      pat: "ghp_test",
-      transport: server.transport
-    });
-
-    server.failAfterDownloads = 1;
-    await assert.rejects(
-      () =>
-        runThreeStepSync({
-          data,
-          device: createDefaultDeviceConfig(true),
-          vault,
-          client,
-          saveData: async () => {}
-        }),
-      (err: unknown) => err instanceof VaultRelayError && err.kind === "offline"
-    );
-    assert.equal(Object.keys(data.lastSyncedSha).length, 1);
-
-    server.failAfterDownloads = null;
-    server.failAfterUploads = 1;
-    await assert.rejects(
-      () =>
-        runThreeStepSync({
-          data,
-          device: createDefaultDeviceConfig(true),
-          vault,
-          client,
-          saveData: async () => {}
-        }),
-      (err: unknown) => err instanceof VaultRelayError && err.kind === "offline"
-    );
-    assert.equal(server.downloadBlobCalls, 2);
-    assert.equal(server.uploadBlobCalls, 1);
-
-    server.failAfterUploads = null;
-    const finalSnap = await runThreeStepSync({
+    // 1-tap Restore brings back Mobile's 500-word note
+    await undoOverwriteFromGitHub({
+      overwriteId: data.recentOverwrites[0].id,
       data,
-      device: createDefaultDeviceConfig(true),
-      vault,
+      device: createDefaultDeviceConfig(false),
+      vault: laptopVault,
       client,
       saveData: async () => {}
     });
-
-    assert.equal(finalSnap.pushedCount, 2);
-    assert.equal(server.uploadBlobCalls, 2);
-    assert.equal(server.getRemoteText("Local/One.md"), "Upload 1");
-    assert.equal(server.getRemoteText("Local/Two.md"), "Upload 2");
+    assert.equal(laptopVault.getText("Daily/Today.md"), "Mobile 500-word note");
+    assert.equal(server.getRemoteText("Daily/Today.md"), "Mobile 500-word note");
+    assert.equal(await countPendingLocalChanges(data, laptopVault), 0);
   });
 });

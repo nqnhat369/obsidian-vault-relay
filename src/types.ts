@@ -1,5 +1,7 @@
 export type TriggerMode = "manual" | "smart-auto";
 
+export type AuthMethod = "oauth-device" | "manual-pat";
+
 export type SyncStage = "idle" | "scan" | "diff" | "commit" | "done" | "offline" | "error";
 
 export interface SyncFileChange {
@@ -21,6 +23,7 @@ export interface SyncSnapshot {
   stage: SyncStage;
   statusLine: string;
   progressRatio: number | null;
+  publicRepoBlocked: boolean;
   pulledCount: number;
   trashedCount: number;
   pushedCount: number;
@@ -41,11 +44,14 @@ export interface LocalHashCacheEntry {
 
 /**
  * Stored in plugin data.json (Vault-scoped).
- * Contains ZERO secrets — Access Token and trigger mode live strictly in device-local storage.
+ * Contains ZERO secrets — credentials and trigger preferences live strictly in device-local storage.
  */
 export interface VaultRelayData {
   repo: string;
   branch: string;
+  customBranchLocked: boolean;
+  allowPublicRepo: boolean;
+  lastKnownPrivate: boolean | null;
   syncObsidianConfig: boolean;
   maxFileSizeMB: number;
   lastSyncedSha: Record<string, string>;
@@ -62,6 +68,9 @@ export interface VaultRelayData {
  * Never written to disk inside the Vault.
  */
 export interface DeviceLocalConfig {
+  authMethod: AuthMethod;
+  oauthClientId: string;
+  githubUserLogin: string;
   pat: string;
   deviceLabel: string;
   triggerMode: TriggerMode;
@@ -72,6 +81,9 @@ export interface DeviceLocalConfig {
 export const DEFAULT_VAULT_RELAY_DATA: VaultRelayData = {
   repo: "",
   branch: "main",
+  customBranchLocked: false,
+  allowPublicRepo: false,
+  lastKnownPrivate: null,
   syncObsidianConfig: false,
   maxFileSizeMB: 15,
   lastSyncedSha: {},
@@ -85,6 +97,9 @@ export const DEFAULT_VAULT_RELAY_DATA: VaultRelayData = {
 
 export function createDefaultDeviceConfig(isMobile: boolean): DeviceLocalConfig {
   return {
+    authMethod: "oauth-device",
+    oauthClientId: "",
+    githubUserLogin: "",
     pat: "",
     deviceLabel: isMobile ? "Mobile" : "Laptop",
     triggerMode: "manual",
@@ -99,6 +114,7 @@ export function createIdleSnapshot(): SyncSnapshot {
     stage: "idle",
     statusLine: "Ready",
     progressRatio: null,
+    publicRepoBlocked: false,
     pulledCount: 0,
     trashedCount: 0,
     pushedCount: 0,

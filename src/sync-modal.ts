@@ -4,6 +4,8 @@ import type { DeviceLocalConfig, OverwriteRecord, SyncSnapshot } from "./types.t
 export interface SyncPulseModalHost {
   getRepoLabel(): string;
   getBranchLabel(): string;
+  isCustomBranchLocked(): boolean;
+  isPublicRepoBlocked(): boolean;
   getDeviceConfig(): DeviceLocalConfig;
   getSnapshot(): SyncSnapshot;
   getRecentOverwrites(): OverwriteRecord[];
@@ -40,7 +42,12 @@ export class SyncPulseModal extends Modal {
 
     this.render();
 
-    if (this.autoStart && this.host.isConfigured() && !this.host.getSnapshot().running) {
+    if (
+      this.autoStart &&
+      this.host.isConfigured() &&
+      !this.host.isPublicRepoBlocked() &&
+      !this.host.getSnapshot().running
+    ) {
       void this.host.triggerSyncFromModal();
     }
   }
@@ -93,8 +100,9 @@ export class SyncPulseModal extends Modal {
     const overwrites = this.host.getRecentOverwrites();
     const device = this.host.getDeviceConfig();
     const configured = this.host.isConfigured();
+    const pubBlocked = snap.publicRepoBlocked || this.host.isPublicRepoBlocked();
 
-    // ─── 1. Topology Strip: [ Device ] ⇄ [ Repo:Branch ] ───
+    // ─── 1. Topology Strip: [ Device ] ⇄ [ Repo ] ───
     const topo = root.createDiv({ cls: "vr-topo-bar" });
     const nodes = topo.createDiv({ cls: "vr-nodes" });
 
@@ -112,16 +120,18 @@ export class SyncPulseModal extends Modal {
     const repoPill = nodes.createSpan({ cls: "vr-node-pill" });
     const ghIcon = repoPill.createSpan({ attr: { "aria-hidden": "true" } });
     setIcon(ghIcon, "cloud");
-    repoPill.createSpan({
-      cls: "vr-mono",
-      text: configured ? `${this.host.getRepoLabel()}:${this.host.getBranchLabel()}` : "Not configured"
-    });
+    const repoText = !configured
+      ? "Not connected"
+      : this.host.isCustomBranchLocked()
+        ? `${this.host.getRepoLabel()}:${this.host.getBranchLabel()}`
+        : this.host.getRepoLabel();
+    repoPill.createSpan({ cls: "vr-mono", text: repoText });
 
     if (!configured) {
       const footer = root.createDiv({ cls: "vr-footer" });
       const btn = footer.createEl("button", {
         cls: "vr-btn vr-btn-accent vr-btn-main",
-        text: "Open Settings"
+        text: "Set Up Vault Relay"
       });
       btn.addEventListener("click", () => {
         this.close();
@@ -130,16 +140,39 @@ export class SyncPulseModal extends Modal {
       return;
     }
 
-    // ─── 2. Minimal 3-Stage Track + 1-Line Status ───
+    // ─── Public Repository Safety Gate ───
+    if (pubBlocked) {
+      const danger = root.createDiv({ cls: "vr-danger-banner" });
+      const dHead = danger.createDiv({ cls: "vr-danger-title" });
+      const alertIcon = dHead.createSpan({ attr: { "aria-hidden": "true" } });
+      setIcon(alertIcon, "octagon-alert");
+      dHead.createSpan({ text: "Public Repository Blocked" });
+      danger.createDiv({
+        cls: "vr-danger-desc",
+        text: `'${this.host.getRepoLabel()}' is Public — anyone on the internet could read your notes. Switch it to Private on GitHub, or explicitly allow public sync in Settings → Advanced.`
+      });
+      const footer = root.createDiv({ cls: "vr-footer" });
+      const setBtn = footer.createEl("button", {
+        cls: "vr-btn vr-btn-main",
+        text: "Open Settings"
+      });
+      setBtn.addEventListener("click", () => {
+        this.close();
+        this.host.openPluginSettings();
+      });
+      return;
+    }
+
+    // ─── 2. Plain-English 3-Stage Track (Check · Sync · Saved) ───
     const stageCls =
       snap.stage === "error" ? " is-error" : snap.stage === "offline" ? " is-offline" : "";
     const stageBox = root.createDiv({ cls: `vr-stage-box${stageCls}` });
 
     const stepsRow = stageBox.createDiv({ cls: "vr-stage-steps" });
     const rank = this.stageRank(snap.stage);
-    this.renderStageLabel(stepsRow, "GitHub", 1, rank, snap.running);
-    this.renderStageLabel(stepsRow, "Diff", 2, rank, snap.running);
-    this.renderStageLabel(stepsRow, "Commit", 3, rank, snap.running);
+    this.renderStageLabel(stepsRow, "Check", 1, rank, snap.running);
+    this.renderStageLabel(stepsRow, "Sync", 2, rank, snap.running);
+    this.renderStageLabel(stepsRow, "Saved", 3, rank, snap.running);
 
     const track = stageBox.createDiv({ cls: "vr-track" });
     const fill = track.createDiv({ cls: "vr-track-fill" });
@@ -148,9 +181,6 @@ export class SyncPulseModal extends Modal {
 
     const statusRow = stageBox.createDiv({ cls: "vr-status-row" });
     statusRow.createSpan({ text: snap.statusLine });
-    if (snap.commitSha) {
-      statusRow.createSpan({ cls: "vr-sha-tag", text: snap.commitSha.slice(0, 7) });
-    }
 
     // ─── 3. Compact Changed File Feed ───
     if (snap.changes.length > 0) {
@@ -165,12 +195,12 @@ export class SyncPulseModal extends Modal {
       }
     }
 
-    // ─── 4. Overwrite Undo Strip ───
+    // ─── 4. Plain-English Restore Bar ───
     if (overwrites.length > 0) {
       const owWrap = root.createDiv({ cls: "vr-overwrite-list" });
       owWrap.createDiv({
         cls: "vr-overwrite-label",
-        text: `Overwrote ${overwrites.length} newer remote file${overwrites.length > 1 ? "s" : ""}`
+        text: `Replaced ${overwrites.length} newer cloud note${overwrites.length > 1 ? "s" : ""}`
       });
 
       for (const rec of overwrites) {
@@ -185,7 +215,7 @@ export class SyncPulseModal extends Modal {
 
         const undoBtn = btns.createEl("button", {
           cls: "vr-btn vr-btn-sm vr-btn-accent",
-          text: isBusy ? "..." : "Undo"
+          text: isBusy ? "..." : "Restore"
         });
         undoBtn.disabled = isBusy || snap.running;
         undoBtn.addEventListener("click", async () => {
@@ -203,7 +233,7 @@ export class SyncPulseModal extends Modal {
 
         const ghBtn = btns.createEl("button", {
           cls: "vr-btn vr-btn-sm",
-          text: "GitHub"
+          text: "History"
         });
         ghBtn.addEventListener("click", () => {
           this.userPinnedOpen = true;
@@ -224,11 +254,10 @@ export class SyncPulseModal extends Modal {
       }
     }
 
-    // ─── 5. Auto-close subtle line & Primary Action ───
     if (this.autoCloseTimer !== null && !this.userPinnedOpen && !snap.running) {
       const hint = root.createDiv({ cls: "vr-autoclose-hint" });
-      hint.createSpan({ text: "Auto-closing..." });
-      const keepBtn = hint.createEl("button", { cls: "vr-link-btn", text: "Keep open" });
+      hint.createSpan({ text: "Closing..." });
+      const keepBtn = hint.createEl("button", { cls: "vr-link-btn", text: "Stay open" });
       keepBtn.addEventListener("click", () => {
         this.userPinnedOpen = true;
         this.cancelAutoClose();
@@ -239,7 +268,7 @@ export class SyncPulseModal extends Modal {
     const footer = root.createDiv({ cls: "vr-footer" });
     const syncBtn = footer.createEl("button", {
       cls: "vr-btn vr-btn-accent vr-btn-main",
-      text: snap.running ? "Syncing..." : "Sync"
+      text: snap.running ? "Syncing..." : "Sync Now"
     });
     syncBtn.disabled = snap.running;
     syncBtn.addEventListener("click", () => {

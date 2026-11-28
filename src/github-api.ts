@@ -23,6 +23,7 @@ export type RelayErrorKind =
   | "rate-limit"
   | "not-found"
   | "branch-missing"
+  | "public-repo-blocked"
   | "stale-blob"
   | "non-fast-forward"
   | "tree-truncated"
@@ -49,8 +50,29 @@ export interface RepoAccessReport {
   rateLimit: number | null;
 }
 
+export interface UserRepoSummary {
+  fullName: string;
+  isPrivate: boolean;
+  defaultBranch: string;
+}
+
+export interface DeviceFlowStart {
+  deviceCode: string;
+  userCode: string;
+  verificationUri: string;
+  expiresIn: number;
+  interval: number;
+}
+
+export type DeviceFlowPollResult =
+  | { status: "authorized"; accessToken: string }
+  | { status: "pending" }
+  | { status: "slow_down"; interval: number };
+
 export interface RemoteTreeSnapshot {
   isEmptyRepo: boolean;
+  isPrivate: boolean;
+  resolvedBranch: string;
   headCommitSha: string | null;
   baseTreeSha: string | null;
   files: Map<string, string>;
@@ -60,14 +82,213 @@ export interface GitHubRelayClientConfig {
   owner: string;
   repo: string;
   branch: string;
+  customBranchLocked?: boolean;
+  allowPublicRepo?: boolean;
   pat: string;
   transport: HttpTransport;
+}
+
+/**
+ * Starts RFC 8628 GitHub OAuth Device Flow without requiring a backend server or client_secret.
+ */
+export async function startGitHubDeviceFlow(
+  clientId: string,
+  transport: HttpTransport,
+  scope = "repo"
+): Promise<DeviceFlowStart> {
+  const cleanId = clientId.trim();
+  if (!cleanId) {
+    throw new VaultRelayError("auth", "Enter a GitHub OAuth App Client ID first, or switch to Single-Repo Token.");
+  }
+
+  let res: HttpResponseResult;
+  try {
+    res = await transport({
+      url: "https://github.com/login/device/code",
+      method: "POST",
+      headers: {
+        Accept: "application/json",
+        "Content-Type": "application/json"
+      },
+      body: JSON.stringify({ client_id: cleanId, scope })
+    });
+  } catch {
+    throw new VaultRelayError("offline", "Offline — check your internet connection");
+  }
+
+  const data = res.json || {};
+  if (res.status >= 400 || !data.device_code || !data.user_code) {
+    const msg =
+      data.error_description ||
+      "Unable to start Sign in with GitHub. Ensure 'Enable Device Flow' is checked in your GitHub OAuth App.";
+    throw new VaultRelayError("auth", msg, res.status);
+  }
+
+  return {
+    deviceCode: String(data.device_code),
+    userCode: String(data.user_code),
+    verificationUri: String(data.verification_uri || "https://github.com/login/device"),
+    expiresIn: Number(data.expires_in) || 900,
+    interval: Math.max(5, Number(data.interval) || 5)
+  };
+}
+
+export async function pollGitHubDeviceFlowToken(
+  clientId: string,
+  deviceCode: string,
+  transport: HttpTransport
+): Promise<DeviceFlowPollResult> {
+  let res: HttpResponseResult;
+  try {
+    res = await transport({
+      url: "https://github.com/login/oauth/access_token",
+      method: "POST",
+      headers: {
+        Accept: "application/json",
+        "Content-Type": "application/json"
+      },
+      body: JSON.stringify({
+        client_id: clientId.trim(),
+        device_code: deviceCode,
+        grant_type: "urn:ietf:params:oauth:grant-type:device_code"
+      })
+    });
+  } catch {
+    return { status: "pending" };
+  }
+
+  const data = res.json || {};
+  if (typeof data.access_token === "string" && data.access_token.length > 0) {
+    return { status: "authorized", accessToken: data.access_token };
+  }
+
+  const errCode = data.error;
+  if (errCode === "authorization_pending") {
+    return { status: "pending" };
+  }
+  if (errCode === "slow_down") {
+    return { status: "slow_down", interval: Math.max(10, Number(data.interval) || 10) };
+  }
+  if (errCode === "expired_token") {
+    throw new VaultRelayError("auth", "Sign-in code expired. Click Sign in with GitHub again.");
+  }
+  if (errCode === "access_denied") {
+    throw new VaultRelayError("auth", "Sign-in was canceled on GitHub.");
+  }
+
+  throw new VaultRelayError("auth", data.error_description || "Sign-in failed on GitHub.");
+}
+
+export async function fetchGitHubUser(pat: string, transport: HttpTransport): Promise<string> {
+  const res = await transport({
+    url: "https://api.github.com/user",
+    method: "GET",
+    headers: {
+      Accept: "application/vnd.github+json",
+      Authorization: `Bearer ${pat.trim()}`,
+      "X-GitHub-Api-Version": "2022-11-28"
+    }
+  });
+  if (res.status >= 400 || typeof res.json?.login !== "string") {
+    throw new VaultRelayError("auth", "Invalid or expired GitHub token", res.status);
+  }
+  return res.json.login;
+}
+
+export async function listGitHubRepos(
+  pat: string,
+  transport: HttpTransport
+): Promise<UserRepoSummary[]> {
+  let res: HttpResponseResult;
+  try {
+    res = await transport({
+      url: "https://api.github.com/user/repos?per_page=100&sort=updated&affiliation=owner,collaborator",
+      method: "GET",
+      headers: {
+        Accept: "application/vnd.github+json",
+        Authorization: `Bearer ${pat.trim()}`,
+        "X-GitHub-Api-Version": "2022-11-28"
+      }
+    });
+  } catch {
+    throw new VaultRelayError("offline", "Offline — check your internet connection");
+  }
+
+  if (res.status === 401) {
+    throw new VaultRelayError("auth", "Invalid or expired GitHub token", 401);
+  }
+  if (res.status >= 400 || !Array.isArray(res.json)) {
+    throw new VaultRelayError("api", `Unable to list repositories (HTTP ${res.status})`, res.status);
+  }
+
+  return res.json
+    .filter((r: any) => r && typeof r.full_name === "string")
+    .map((r: any) => ({
+      fullName: String(r.full_name),
+      isPrivate: Boolean(r.private),
+      defaultBranch: String(r.default_branch || "main")
+    }));
+}
+
+export async function createGitHubPrivateRepo(
+  rawName: string,
+  pat: string,
+  transport: HttpTransport
+): Promise<UserRepoSummary> {
+  const name = rawName.trim().replace(/\s+/g, "-");
+  if (!/^[A-Za-z0-9_.-]+$/.test(name) || name === "." || name === "..") {
+    throw new VaultRelayError("api", "Enter a valid repository name (letters, numbers, hyphens).");
+  }
+
+  let res: HttpResponseResult;
+  try {
+    res = await transport({
+      url: "https://api.github.com/user/repos",
+      method: "POST",
+      headers: {
+        Accept: "application/vnd.github+json",
+        Authorization: `Bearer ${pat.trim()}`,
+        "X-GitHub-Api-Version": "2022-11-28",
+        "Content-Type": "application/json"
+      },
+      body: JSON.stringify({
+        name,
+        private: true,
+        auto_init: true,
+        description: "Private Obsidian Vault"
+      })
+    });
+  } catch {
+    throw new VaultRelayError("offline", "Offline — check your internet connection");
+  }
+
+  if (res.status === 403 || res.status === 401) {
+    throw new VaultRelayError(
+      "forbidden",
+      "Single-repo tokens cannot create new repositories. Create the private repo on GitHub first, or use Sign in with GitHub.",
+      res.status
+    );
+  }
+  if (res.status === 422) {
+    throw new VaultRelayError("api", `Repository '${name}' already exists on your account.`, 422);
+  }
+  if (res.status >= 400 || typeof res.json?.full_name !== "string") {
+    throw new VaultRelayError("api", `Could not create repository (HTTP ${res.status})`, res.status);
+  }
+
+  return {
+    fullName: String(res.json.full_name),
+    isPrivate: Boolean(res.json.private),
+    defaultBranch: String(res.json.default_branch || "main")
+  };
 }
 
 export class GitHubRelayClient {
   readonly owner: string;
   readonly repo: string;
-  readonly branch: string;
+  branch: string;
+  readonly customBranchLocked: boolean;
+  readonly allowPublicRepo: boolean;
   private readonly pat: string;
   private readonly transport: HttpTransport;
 
@@ -75,6 +296,8 @@ export class GitHubRelayClient {
     this.owner = cfg.owner;
     this.repo = cfg.repo;
     this.branch = cfg.branch.trim() || "main";
+    this.customBranchLocked = Boolean(cfg.customBranchLocked);
+    this.allowPublicRepo = Boolean(cfg.allowPublicRepo);
     this.pat = cfg.pat.trim();
     this.transport = cfg.transport;
   }
@@ -106,19 +329,19 @@ export class GitHubRelayClient {
         body: bodyObj !== undefined ? JSON.stringify(bodyObj) : undefined
       });
     } catch {
-      throw new VaultRelayError("offline", "Offline — check your 4G or Hotspot connection");
+      throw new VaultRelayError("offline", "Offline — waiting for connection");
     }
 
     if (res.status === 401) {
-      throw new VaultRelayError("auth", "Invalid or expired Access Token", 401);
+      throw new VaultRelayError("auth", "Invalid or expired GitHub sign-in / token", 401);
     }
 
     if (res.status === 403) {
       const remaining = this.headerValue(res.headers, "x-ratelimit-remaining");
       if (remaining === "0") {
-        throw new VaultRelayError("rate-limit", "GitHub API rate limit reached (5,000 req/hr)", 403);
+        throw new VaultRelayError("rate-limit", "GitHub hourly limit reached — try again shortly", 403);
       }
-      throw new VaultRelayError("forbidden", "Token lacks 'Contents: Read and write' permission", 403);
+      throw new VaultRelayError("forbidden", "Token lacks 'Contents: Read and write' access", 403);
     }
 
     return res;
@@ -155,58 +378,94 @@ export class GitHubRelayClient {
   }
 
   async fetchRemoteSnapshot(): Promise<RemoteTreeSnapshot> {
+    // 1. Pre-flight metadata check: enforces Public Repo Safety Gate & auto-resolves default branch (main vs master)
+    const repoRes = await this.request("GET", this.repoBase);
+    if (repoRes.status === 404) {
+      throw new VaultRelayError("not-found", `Repository '${this.owner}/${this.repo}' not found`, 404);
+    }
+    if (repoRes.status >= 400) {
+      throw new VaultRelayError("api", `GitHub HTTP ${repoRes.status}`, repoRes.status);
+    }
+
+    const repoInfo = repoRes.json || {};
+    const isPrivate = Boolean(repoInfo.private);
+    if (!isPrivate && !this.allowPublicRepo) {
+      throw new VaultRelayError(
+        "public-repo-blocked",
+        "Public repository blocked — anyone online could read your notes. Make this repository Private on GitHub, or allow public sync in Advanced settings."
+      );
+    }
+
+    if (!this.customBranchLocked && typeof repoInfo.default_branch === "string" && repoInfo.default_branch.trim()) {
+      this.branch = repoInfo.default_branch.trim();
+    }
+
+    if (repoInfo.size !== undefined && Number(repoInfo.size) === 0) {
+      return {
+        isEmptyRepo: true,
+        isPrivate,
+        resolvedBranch: this.branch,
+        headCommitSha: null,
+        baseTreeSha: null,
+        files: new Map()
+      };
+    }
+
     const encodedBranch = this.branch.split("/").map(encodeURIComponent).join("/");
     const refRes = await this.request("GET", `${this.repoBase}/git/ref/heads/${encodedBranch}`);
 
     if (refRes.status === 409) {
-      return { isEmptyRepo: true, headCommitSha: null, baseTreeSha: null, files: new Map() };
+      return {
+        isEmptyRepo: true,
+        isPrivate,
+        resolvedBranch: this.branch,
+        headCommitSha: null,
+        baseTreeSha: null,
+        files: new Map()
+      };
     }
 
     if (refRes.status === 404) {
-      const repoRes = await this.request("GET", this.repoBase);
-      if (repoRes.status === 404) {
-        throw new VaultRelayError("not-found", `Repository '${this.owner}/${this.repo}' not found`, 404);
-      }
-      if (repoRes.status >= 400) {
-        throw new VaultRelayError("api", `GitHub HTTP ${repoRes.status}`, repoRes.status);
-      }
-      const repoInfo = repoRes.json || {};
-      if (!repoInfo.size || Number(repoInfo.size) === 0) {
-        return { isEmptyRepo: true, headCommitSha: null, baseTreeSha: null, files: new Map() };
-      }
       const defBranch = repoInfo.default_branch || "main";
-      if (defBranch !== this.branch) {
+      if (this.customBranchLocked && defBranch !== this.branch) {
         throw new VaultRelayError(
           "branch-missing",
           `Branch '${this.branch}' not found (default branch is '${defBranch}')`,
           404
         );
       }
-      return { isEmptyRepo: true, headCommitSha: null, baseTreeSha: null, files: new Map() };
+      return {
+        isEmptyRepo: true,
+        isPrivate,
+        resolvedBranch: this.branch,
+        headCommitSha: null,
+        baseTreeSha: null,
+        files: new Map()
+      };
     }
 
     if (refRes.status >= 400) {
-      throw new VaultRelayError("api", `Failed to read branch (HTTP ${refRes.status})`, refRes.status);
+      throw new VaultRelayError("api", `Could not read branch (HTTP ${refRes.status})`, refRes.status);
     }
 
     const headCommitSha: string = refRes.json?.object?.sha;
     if (!headCommitSha) {
-      throw new VaultRelayError("api", "Missing head commit SHA from GitHub");
+      throw new VaultRelayError("api", "Incomplete branch response from GitHub");
     }
 
     const commitRes = await this.request("GET", `${this.repoBase}/git/commits/${headCommitSha}`);
     if (commitRes.status >= 400) {
-      throw new VaultRelayError("api", `Failed to read commit (HTTP ${commitRes.status})`);
+      throw new VaultRelayError("api", `Could not read cloud state (HTTP ${commitRes.status})`);
     }
     const baseTreeSha: string = commitRes.json?.tree?.sha;
 
     const treeRes = await this.request("GET", `${this.repoBase}/git/trees/${baseTreeSha}?recursive=1`);
     if (treeRes.status >= 400) {
-      throw new VaultRelayError("api", `Failed to read tree (HTTP ${treeRes.status})`);
+      throw new VaultRelayError("api", `Could not list cloud files (HTTP ${treeRes.status})`);
     }
     if (treeRes.json?.truncated) {
       // shortcut: GitHub recursive tree caps at 100,000 entries / 7 MB, upgrade to sub-tree walking if vault exceeds 100k files
-      throw new VaultRelayError("tree-truncated", "Repository exceeds 100,000 files — aborted safely");
+      throw new VaultRelayError("tree-truncated", "Vault exceeds 100,000 files — stopped safely");
     }
 
     const files = new Map<string, string>();
@@ -216,13 +475,20 @@ export class GitHubRelayClient {
       }
     }
 
-    return { isEmptyRepo: false, headCommitSha, baseTreeSha, files };
+    return {
+      isEmptyRepo: false,
+      isPrivate,
+      resolvedBranch: this.branch,
+      headCommitSha,
+      baseTreeSha,
+      files
+    };
   }
 
   async downloadBlob(sha: string): Promise<Uint8Array> {
     const res = await this.request("GET", `${this.repoBase}/git/blobs/${sha}`);
     if (res.status >= 400 || typeof res.json?.content !== "string") {
-      throw new VaultRelayError("api", `Failed to download blob ${sha.slice(0, 7)}`, res.status);
+      throw new VaultRelayError("api", "Could not download cloud file", res.status);
     }
     return base64ToBytes(res.json.content);
   }
@@ -233,7 +499,7 @@ export class GitHubRelayClient {
       encoding: "base64"
     });
     if (res.status >= 400 || typeof res.json?.sha !== "string") {
-      throw new VaultRelayError("api", `Failed to upload blob (HTTP ${res.status})`, res.status);
+      throw new VaultRelayError("api", `Could not upload file (HTTP ${res.status})`, res.status);
     }
     return res.json.sha;
   }
@@ -250,7 +516,7 @@ export class GitHubRelayClient {
       branch: this.branch
     });
     if (res.status >= 400) {
-      throw new VaultRelayError("api", `Failed to initialize empty repository (HTTP ${res.status})`, res.status);
+      throw new VaultRelayError("api", `Could not initialize empty repository (HTTP ${res.status})`, res.status);
     }
     const commitSha: string = res.json?.commit?.sha;
     const blobSha: string = res.json?.content?.sha;
@@ -262,7 +528,7 @@ export class GitHubRelayClient {
     }
 
     if (!commitSha || !treeSha || !blobSha) {
-      throw new VaultRelayError("api", "Incomplete initial commit response from GitHub");
+      throw new VaultRelayError("api", "Incomplete initial sync response from GitHub");
     }
     return { commitSha, treeSha, blobSha };
   }
@@ -287,10 +553,10 @@ export class GitHubRelayClient {
       tree: treeEntries
     });
     if (treeRes.status === 422) {
-      throw new VaultRelayError("stale-blob", "Cached blob expired", 422);
+      throw new VaultRelayError("stale-blob", "Temporary upload cache expired", 422);
     }
     if (treeRes.status >= 400 || typeof treeRes.json?.sha !== "string") {
-      throw new VaultRelayError("api", `Failed to create Git tree (HTTP ${treeRes.status})`, treeRes.status);
+      throw new VaultRelayError("api", `Could not save cloud snapshot (HTTP ${treeRes.status})`, treeRes.status);
     }
 
     const commitRes = await this.request("POST", `${this.repoBase}/git/commits`, {
@@ -299,7 +565,7 @@ export class GitHubRelayClient {
       parents: [params.headCommitSha]
     });
     if (commitRes.status >= 400 || typeof commitRes.json?.sha !== "string") {
-      throw new VaultRelayError("api", `Failed to create commit (HTTP ${commitRes.status})`, commitRes.status);
+      throw new VaultRelayError("api", `Could not finalize cloud snapshot (HTTP ${commitRes.status})`, commitRes.status);
     }
 
     const newCommitSha: string = commitRes.json.sha;
@@ -310,10 +576,10 @@ export class GitHubRelayClient {
     });
 
     if (refRes.status === 422) {
-      throw new VaultRelayError("non-fast-forward", "Another device pushed concurrently", 422);
+      throw new VaultRelayError("non-fast-forward", "Another device synced at the same moment", 422);
     }
     if (refRes.status >= 400) {
-      throw new VaultRelayError("api", `Failed to update branch ref (HTTP ${refRes.status})`, refRes.status);
+      throw new VaultRelayError("api", `Could not update cloud branch (HTTP ${refRes.status})`, refRes.status);
     }
 
     return newCommitSha;

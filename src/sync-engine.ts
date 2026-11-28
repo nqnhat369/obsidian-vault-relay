@@ -92,14 +92,6 @@ export async function countPendingLocalChanges(
   return changed;
 }
 
-/**
- * Active-Node-Wins reconciliation engine:
- * - Untouched files on this device (L === B): Pull new/updated remote files, move remotely-deleted files to .trash.
- * - Touched files on this device (L !== B): Active device wins 100% (pushes new/edited, deletes locally-removed on GitHub).
- *   Zero (conflict-...) files are ever created. Overwritten newer remote files record an OverwriteRecord
- *   referencing the exact GitHub blob SHA for 1-tap instant undo.
- * - Simultaneous 3-node online safety: Auto-rebases once on HTTP 422 non-fast-forward without re-uploading blobs.
- */
 export async function runThreeStepSync(ctx: SyncRunContext): Promise<SyncSnapshot> {
   const snap = createIdleSnapshot();
   snap.running = true;
@@ -108,13 +100,23 @@ export async function runThreeStepSync(ctx: SyncRunContext): Promise<SyncSnapsho
 
   try {
     for (let attempt = 0; attempt < 2; attempt++) {
-      // ─── STAGE 1: Scan GitHub & Pull Untouched Remote Changes ───
+      // ─── STAGE 1: Check Cloud & Download Untouched Updates ───
       snap.stage = "scan";
-      snap.statusLine = attempt === 0 ? "Scanning GitHub..." : "Rebasing onto latest branch...";
+      snap.statusLine = attempt === 0 ? "Checking cloud..." : "Merging latest cloud updates...";
       snap.progressRatio = 0.1;
       emit(ctx, snap);
 
       const remoteSnap = await ctx.client.fetchRemoteSnapshot();
+      let metaChanged = false;
+      if (ctx.data.lastKnownPrivate !== remoteSnap.isPrivate) {
+        ctx.data.lastKnownPrivate = remoteSnap.isPrivate;
+        metaChanged = true;
+      }
+      if (!ctx.data.customBranchLocked && remoteSnap.resolvedBranch && ctx.data.branch !== remoteSnap.resolvedBranch) {
+        ctx.data.branch = remoteSnap.resolvedBranch;
+        metaChanged = true;
+      }
+
       const remoteMap = new Map<string, string>();
       for (const [rawPath, sha] of remoteSnap.files.entries()) {
         const norm = normalizeVaultPath(rawPath);
@@ -175,7 +177,7 @@ export async function runThreeStepSync(ctx: SyncRunContext): Promise<SyncSnapsho
         overwrittenRemoteSha?: string;
       }> = [];
 
-      let baselineTouched = false;
+      let baselineTouched = metaChanged;
 
       for (const path of allPaths) {
         if (oversizedSet.has(path)) continue;
@@ -207,7 +209,6 @@ export async function runThreeStepSync(ctx: SyncRunContext): Promise<SyncSnapsho
           continue;
         }
 
-        // 1. Untouched on this device (L === B): GitHub flows in
         if (L === B) {
           if (!L && R) {
             toPull.push({ path, remoteSha: R });
@@ -219,7 +220,6 @@ export async function runThreeStepSync(ctx: SyncRunContext): Promise<SyncSnapsho
           continue;
         }
 
-        // 2. Touched on this device (L !== B): Active device wins 100%
         if (L) {
           const didOverwriteNewerRemote = Boolean(R && R !== L && R !== B);
           toPush.push({
@@ -260,7 +260,7 @@ export async function runThreeStepSync(ctx: SyncRunContext): Promise<SyncSnapsho
           pulledDone++;
           snap.pulledCount++;
           snap.changes.push({ path: item.path, kind: "pull" });
-          snap.statusLine = `Pulling ${pulledDone}/${toPull.length}: ${item.path}`;
+          snap.statusLine = `Downloading ${pulledDone}/${toPull.length}: ${item.path}`;
           snap.progressRatio = 0.15 + 0.35 * (pulledDone / toPull.length);
           emit(ctx, snap);
           await ctx.saveData();
@@ -276,21 +276,21 @@ export async function runThreeStepSync(ctx: SyncRunContext): Promise<SyncSnapsho
         await ctx.saveData();
       }
 
-      // ─── STAGE 2: Local Diff Summary ───
+      // ─── STAGE 2: Sync Preparation ───
       snap.stage = "diff";
       const totalLocalOps = toPush.length + toDeleteRemote.length;
       snap.progressRatio = totalLocalOps > 0 ? 0.55 : 1;
       snap.statusLine =
         totalLocalOps > 0
-          ? `Preparing ${totalLocalOps} change${totalLocalOps > 1 ? "s" : ""}...`
-          : "Up to date";
+          ? `Syncing ${totalLocalOps} note${totalLocalOps > 1 ? "s" : ""}...`
+          : "All notes synced";
       emit(ctx, snap);
 
       if (totalLocalOps === 0) {
         break;
       }
 
-      // ─── STAGE 3: Push Blobs & Atomic Commit ───
+      // ─── STAGE 3: Save to Cloud ───
       snap.stage = "commit";
       const addedCount = toPush.filter((x) => x.isNew).length;
       const modifiedCount = toPush.length - addedCount;
@@ -347,14 +347,14 @@ export async function runThreeStepSync(ctx: SyncRunContext): Promise<SyncSnapsho
               const remoteBlobSha = await ctx.client.uploadBlob(bytes);
               ctx.data.uploadedBlobCache[remoteBlobSha] = nowFn().getTime();
               uploadedSoFar++;
-              snap.statusLine = `Uploading ${uploadedSoFar}/${toUploadEntries.length}: ${samplePath}`;
+              snap.statusLine = `Saving ${uploadedSoFar}/${toUploadEntries.length}: ${samplePath}`;
               snap.progressRatio = 0.6 + 0.32 * (uploadedSoFar / toUploadEntries.length);
               emit(ctx, snap);
               await ctx.saveData();
             });
           }
 
-          snap.statusLine = "Committing to GitHub...";
+          snap.statusLine = "Finalizing cloud save...";
           snap.progressRatio = 0.95;
           emit(ctx, snap);
 
@@ -450,6 +450,12 @@ export async function runThreeStepSync(ctx: SyncRunContext): Promise<SyncSnapsho
     snap.running = false;
     snap.finishedAt = nowFn().getTime();
     const isOffline = err instanceof VaultRelayError && err.kind === "offline";
+    const isPubBlocked = err instanceof VaultRelayError && err.kind === "public-repo-blocked";
+    if (isPubBlocked) {
+      ctx.data.lastKnownPrivate = false;
+      await ctx.saveData();
+    }
+    snap.publicRepoBlocked = isPubBlocked;
     snap.stage = isOffline ? "offline" : "error";
     snap.errorMessage = err instanceof Error ? err.message : String(err);
     snap.statusLine = snap.errorMessage;
@@ -464,15 +470,10 @@ export function buildLastSyncSummary(snap: SyncSnapshot): string {
   if (snap.pushedCount > 0) parts.push(`↑ ${snap.pushedCount}`);
   const removed = snap.trashedCount + snap.deletedRemoteCount;
   if (removed > 0) parts.push(`✕ ${removed}`);
-  if (snap.overwrites.length > 0) parts.push(`↺ ${snap.overwrites.length} overwritten`);
-  return parts.length > 0 ? parts.join("  •  ") : "Up to date";
+  if (snap.overwrites.length > 0) parts.push(`↺ ${snap.overwrites.length} replaced`);
+  return parts.length > 0 ? parts.join("  •  ") : "All notes synced";
 }
 
-/**
- * 1-Tap Undo from GitHub storage layer:
- * Downloads the exact historical blob SHA overwritten during active-node push,
- * restores it locally, and updates the GitHub branch in 1 instant commit.
- */
 export async function undoOverwriteFromGitHub(params: {
   overwriteId: string;
   data: VaultRelayData;
