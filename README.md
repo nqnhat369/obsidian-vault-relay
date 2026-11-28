@@ -5,6 +5,8 @@
 
 Zero-`.git`, zero-dependency Obsidian ↔ Private GitHub sync plugin built for **Android/iOS mobile (`isDesktopOnly: false`)** and **offline/hotspot laptops**.
 
+![Vault Relay v3.0 UI Preview](assets/preview.png)
+
 ---
 
 ## Key Capabilities (v3.0.0)
