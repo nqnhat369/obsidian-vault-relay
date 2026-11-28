@@ -49,6 +49,7 @@
 
 .vr-modal button:focus-visible,
 .vr-modal input:focus-visible,
+.vr-modal select:focus-visible,
 .vr-settings button:focus-visible,
 .vr-settings input:focus-visible,
 .vr-settings select:focus-visible,

@@ -5,10 +5,12 @@ import {
   FINE_GRAINED_PAT_URL,
   GITHUB_NEW_PRIVATE_REPO_URL,
   GITHUB_SIGNUP_URL,
-  PREFILLED_GITHUB_APP_NEW_URL,
   type RepoAccessReport,
   type UserRepoSummary,
-  buildGitHubAppInstallUrl
+  buildGitHubAppInstallUrl,
+  buildPrefilledGitHubAppUrl,
+  generateSuggestedAppSlug,
+  parseAppSlugInput
 } from "./github-api.ts";
 import type VaultRelayPlugin from "./main.ts";
 import type { TriggerMode } from "./types.ts";
@@ -80,6 +82,8 @@ export class VaultRelaySettingTab extends PluginSettingTab {
       connectedSetting.addButton((btn) =>
         btn.setButtonText("Sign out").onClick(() => {
           this.plugin.deviceConfig.pat = "";
+          this.plugin.deviceConfig.refreshToken = "";
+          this.plugin.deviceConfig.tokenExpiresAt = null;
           this.plugin.deviceConfig.githubUserLogin = "";
           this.plugin.saveDeviceConfig();
           this.loadedRepos = [];
@@ -121,7 +125,7 @@ export class VaultRelaySettingTab extends PluginSettingTab {
         .setDesc(
           this.plugin.hasEffectiveClientId()
             ? "Copies an 8-character code and opens GitHub in your browser — no API keys or commands"
-            : "Set your GitHub App Client ID once under Advanced (or click Pair QR if already set up on another device)"
+            : "Click Sign in with GitHub for 15s guided setup (or Pair QR if already set up on another device)"
         );
 
       loginSetting.addButton((btn) =>
@@ -384,7 +388,7 @@ export class VaultRelaySettingTab extends PluginSettingTab {
 
     new Setting(adv)
       .setName("GitHub App Client ID")
-      .setDesc("Pre-filled creator sets Contents: Read & Write and Any account (tick 'Enable Device Flow' & uncheck 'Expire tokens')")
+      .setDesc("Self-owned on your GitHub account (pre-filled with Contents: Read & Write — just tick 'Enable Device Flow')")
       .addText((text) =>
         text
           .setPlaceholder("Iv23li...")
@@ -396,19 +400,24 @@ export class VaultRelaySettingTab extends PluginSettingTab {
       )
       .addButton((btn) =>
         btn.setButtonText("Create Pre-filled App ↗").onClick(() => {
-          window.open(PREFILLED_GITHUB_APP_NEW_URL, "_blank");
+          if (!this.plugin.deviceConfig.githubAppSlug) {
+            this.plugin.deviceConfig.githubAppSlug = generateSuggestedAppSlug();
+            this.plugin.saveDeviceConfig();
+            this.display();
+          }
+          window.open(buildPrefilledGitHubAppUrl(this.plugin.deviceConfig.githubAppSlug), "_blank");
         })
       );
 
     new Setting(adv)
       .setName("GitHub App slug")
-      .setDesc("Slug in https://github.com/apps/<slug>/installations/new")
+      .setDesc("Your app's slug or URL (auto-detected after installing on a repository)")
       .addText((text) =>
         text
-          .setPlaceholder("vault-relay-sync")
+          .setPlaceholder("vault-relay-xxxxx")
           .setValue(this.plugin.deviceConfig.githubAppSlug)
           .onChange((val) => {
-            this.plugin.deviceConfig.githubAppSlug = val.trim() || "vault-relay-sync";
+            this.plugin.deviceConfig.githubAppSlug = parseAppSlugInput(val);
             this.plugin.saveDeviceConfig();
           })
       );
@@ -426,6 +435,8 @@ export class VaultRelaySettingTab extends PluginSettingTab {
         .setValue(this.plugin.deviceConfig.pat)
         .onChange((val) => {
           this.plugin.deviceConfig.pat = val.trim();
+          this.plugin.deviceConfig.refreshToken = "";
+          this.plugin.deviceConfig.tokenExpiresAt = null;
           this.plugin.deviceConfig.authMethod = "manual-pat";
           this.plugin.deviceConfig.githubUserLogin = "";
           this.plugin.saveDeviceConfig();

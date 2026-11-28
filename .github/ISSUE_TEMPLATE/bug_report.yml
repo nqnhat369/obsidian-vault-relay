@@ -1,0 +1,74 @@
+name: Bug Report
+description: Report a reproducible sync or security bug in Vault Relay (within intended scope)
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        > **Before opening an issue:**
+        > - Vault Relay is designed for **Markdown & text-first vaults (`< 10,000` files, `<= 50 MB` per file)** — raw video libraries and Git LFS datasets are out of scope.
+        > - **NEVER paste your GitHub token (`ghu_...`, `ghr_...`, `github_pat_...`), QR pairing URI, or private note contents** into a public issue.
+
+  - type: checkboxes
+    id: preflight
+    attributes:
+      label: Pre-flight Checklist
+      options:
+        - label: I maintain an independent backup of my Vault (per MIT License & DISCLAIMER.md).
+          required: true
+        - label: My issue occurs on latest Vault Relay (v3.2.0+) and is not caused by files > 50 MB or > 10,000-file archives.
+          required: true
+        - label: I have removed all tokens, pairing codes, and private repository contents from this report.
+          required: true
+
+  - type: input
+    id: versions
+    attributes:
+      label: Vault Relay & Obsidian Versions
+      placeholder: "Vault Relay v3.2.0, Obsidian v1.8.x"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: platform
+    attributes:
+      label: Operating System / Device
+      options:
+        - Android
+        - iOS / iPadOS
+        - Windows
+        - macOS
+        - Linux
+    validations:
+      required: true
+
+  - type: dropdown
+    id: auth_mode
+    attributes:
+      label: Authentication Method
+      options:
+        - Personal GitHub App (Device Flow)
+        - Manual Single-Repo Fine-grained Token (PAT)
+        - Paired via QR Code
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: Minimal Steps to Reproduce
+      placeholder: |
+        1. Create note ...
+        2. Click Sync Now on ...
+        3. Observe status message ...
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected vs. Actual Behavior
+      placeholder: What status message or behavior appeared instead?
+    validations:
+      required: true

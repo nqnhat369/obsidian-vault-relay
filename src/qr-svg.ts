@@ -9,6 +9,8 @@ export interface PairingPayload {
   oauthClientId?: string;
   githubAppSlug?: string;
   pat: string;
+  refreshToken?: string;
+  tokenExpiresAt?: number | null;
 }
 
 /**
@@ -16,7 +18,7 @@ export interface PairingPayload {
  * obsidian://vault-relay-pair?d=<base64url>
  */
 export function encodePairingUri(payload: PairingPayload): string {
-  const compact = JSON.stringify({
+  const rawObj: Record<string, unknown> = {
     r: payload.repo,
     b: payload.branch,
     l: payload.customBranchLocked ? 1 : 0,
@@ -24,7 +26,14 @@ export function encodePairingUri(payload: PairingPayload): string {
     c: payload.oauthClientId || "",
     s: payload.githubAppSlug || "",
     t: payload.pat
-  });
+  };
+  if (payload.refreshToken) {
+    rawObj.rt = payload.refreshToken;
+  }
+  if (typeof payload.tokenExpiresAt === "number" && payload.tokenExpiresAt > 0) {
+    rawObj.te = payload.tokenExpiresAt;
+  }
+  const compact = JSON.stringify(rawObj);
   const b64url = bytesToBase64(utf8ToBytes(compact))
     .replace(/\+/g, "-")
     .replace(/\//g, "_")
@@ -64,7 +73,9 @@ export function decodePairingInput(raw: string): PairingPayload | null {
       authMethod: json.m === "manual-pat" ? "manual-pat" : "oauth-device",
       oauthClientId: typeof json.c === "string" ? json.c : "",
       githubAppSlug: typeof json.s === "string" ? json.s : "",
-      pat: json.t.trim()
+      pat: json.t.trim(),
+      refreshToken: typeof json.rt === "string" ? json.rt.trim() : "",
+      tokenExpiresAt: typeof json.te === "number" ? json.te : null
     };
   } catch {
     return null;
@@ -72,7 +83,7 @@ export function decodePairingInput(raw: string): PairingPayload | null {
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
-// Zero-Dependency ISO/IEC 18004 QR Code Generator (Byte Mode, ECC Level L, V1-V12)
+// Zero-Dependency ISO/IEC 18004 QR Code Generator (Byte Mode, ECC Level L, V1-V16)
 // Renders a crisp dark-on-white <svg> string with 4-module quiet zone.
 // ═══════════════════════════════════════════════════════════════════════════
 
@@ -98,7 +109,11 @@ const VERSION_L_SPECS: readonly VersionSpec[] = [
   { ecPerBlock: 30, g1Blocks: 2, g1Data: 116, g2Blocks: 0, g2Data: 0, align: [6, 26, 46] }, // V9
   { ecPerBlock: 18, g1Blocks: 2, g1Data: 68, g2Blocks: 2, g2Data: 69, align: [6, 28, 50] }, // V10
   { ecPerBlock: 20, g1Blocks: 4, g1Data: 81, g2Blocks: 0, g2Data: 0, align: [6, 30, 54] }, // V11
-  { ecPerBlock: 24, g1Blocks: 2, g1Data: 92, g2Blocks: 2, g2Data: 93, align: [6, 32, 58] } // V12
+  { ecPerBlock: 24, g1Blocks: 2, g1Data: 92, g2Blocks: 2, g2Data: 93, align: [6, 32, 58] }, // V12
+  { ecPerBlock: 26, g1Blocks: 4, g1Data: 107, g2Blocks: 0, g2Data: 0, align: [6, 34, 62] }, // V13
+  { ecPerBlock: 30, g1Blocks: 3, g1Data: 115, g2Blocks: 1, g2Data: 116, align: [6, 26, 46, 66] }, // V14
+  { ecPerBlock: 22, g1Blocks: 5, g1Data: 87, g2Blocks: 1, g2Data: 88, align: [6, 26, 48, 70] }, // V15
+  { ecPerBlock: 24, g1Blocks: 5, g1Data: 98, g2Blocks: 1, g2Data: 99, align: [6, 26, 50, 74] } // V16
 ];
 
 const GF_EXP = new Uint8Array(512);
@@ -150,7 +165,7 @@ export function generateQrSvg(text: string, pixelSize = 216): string {
   const payload = utf8ToBytes(text);
 
   let version = 0;
-  for (let v = 1; v <= 12; v++) {
+  for (let v = 1; v <= 16; v++) {
     const spec = VERSION_L_SPECS[v];
     const totalData = spec.g1Blocks * spec.g1Data + spec.g2Blocks * spec.g2Data;
     const headerBits = 4 + (v <= 9 ? 8 : 16);
@@ -161,7 +176,7 @@ export function generateQrSvg(text: string, pixelSize = 216): string {
     }
   }
   if (version === 0) {
-    throw new Error("QR payload exceeds Version 12 capacity (367 bytes)");
+    throw new Error("QR payload exceeds Version 16 capacity (586 bytes)");
   }
 
   const spec = VERSION_L_SPECS[version];

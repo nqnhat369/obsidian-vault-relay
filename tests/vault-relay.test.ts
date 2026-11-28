@@ -8,6 +8,7 @@ import {
   base64ToBytes,
   bytesToBase64,
   bytesToUtf8,
+  findCaseCollisions,
   gitBlobSha1,
   isProtectedPath,
   normalizeVaultPath,
@@ -15,14 +16,18 @@ import {
   utf8ToBytes
 } from "../src/crypto-git.ts";
 import {
+  DEFAULT_GITHUB_APP_CLIENT_ID,
   GitHubRelayClient,
   type HttpRequestOptions,
   type HttpResponseResult,
   VaultRelayError,
+  buildPrefilledGitHubAppUrl,
   createGitHubPrivateRepo,
   fetchGitHubUser,
   listGitHubRepos,
+  parseAppSlugInput,
   pollGitHubDeviceFlowToken,
+  refreshGitHubDeviceToken,
   startGitHubDeviceFlow
 } from "../src/github-api.ts";
 import { decodePairingInput, encodePairingUri, generateQrSvg } from "../src/qr-svg.ts";
@@ -100,7 +105,10 @@ class FakeGitHubServer {
   createdRepos: Array<{ name: string; private: boolean }> = [];
   devicePollCount = 0;
   lastDeviceCodeBody: any = null;
+  lastRefreshBody: any = null;
   returnGitHubAppToken = false;
+  rejectExpiredToken = "";
+  secondaryRateLimitNextUploads = 0;
 
   uploadBlobCalls = 0;
   downloadBlobCalls = 0;
@@ -148,12 +156,27 @@ class FakeGitHubServer {
     const u = new URL(req.url);
     const p = u.pathname;
     const body = req.body ? JSON.parse(req.body) : undefined;
-    const reply = (status: number, json: any): HttpResponseResult => ({
+    const reply = (
+      status: number,
+      json: any,
+      extraHeaders: Record<string, string> = {}
+    ): HttpResponseResult => ({
       status,
-      headers: { "x-ratelimit-remaining": "4990", "x-ratelimit-limit": "5000" },
+      headers: {
+        "x-ratelimit-remaining": "4990",
+        "x-ratelimit-limit": "5000",
+        ...extraHeaders
+      },
       text: JSON.stringify(json),
       json
     });
+
+    if (
+      this.rejectExpiredToken &&
+      req.headers.Authorization === `Bearer ${this.rejectExpiredToken}`
+    ) {
+      return reply(401, { message: "Bad credentials" });
+    }
 
     if (req.method === "POST" && p === "/login/device/code") {
       this.lastDeviceCodeBody = body;
@@ -167,19 +190,39 @@ class FakeGitHubServer {
     }
 
     if (req.method === "POST" && p === "/login/oauth/access_token") {
+      if (body?.grant_type === "refresh_token") {
+        this.lastRefreshBody = body;
+        return reply(200, {
+          access_token: "ghu_refreshedToken888",
+          refresh_token: "ghr_rotatedRefreshToken999",
+          expires_in: 28800,
+          token_type: "bearer"
+        });
+      }
       this.devicePollCount++;
       if (this.devicePollCount === 1) return reply(200, { error: "authorization_pending" });
       if (this.devicePollCount === 2) return reply(200, { error: "slow_down", interval: 10 });
-      const token = this.returnGitHubAppToken ? "ghu_githubAppUserToken777" : "gho_deviceFlowToken999";
-      return reply(200, { access_token: token, token_type: "bearer", scope: "" });
+      if (this.returnGitHubAppToken) {
+        return reply(200, {
+          access_token: "ghu_githubAppUserToken777",
+          refresh_token: "ghr_initialRefreshToken777",
+          expires_in: 28800,
+          token_type: "bearer",
+          scope: ""
+        });
+      }
+      return reply(200, { access_token: "gho_deviceFlowToken999", token_type: "bearer", scope: "" });
     }
 
     if (req.method === "GET" && p === "/user") {
-      return reply(200, { login: "alann5245-crypto" });
+      return reply(200, { login: "vault-user" });
     }
 
     if (req.method === "GET" && p === "/user/installations") {
-      return reply(200, { total_count: 1, installations: [{ id: 4242 }] });
+      return reply(200, {
+        total_count: 1,
+        installations: [{ id: 4242, app_slug: "vault-relay-user42" }]
+      });
     }
 
     if (req.method === "GET" && p === "/user/installations/4242/repositories") {
@@ -258,6 +301,14 @@ class FakeGitHubServer {
 
     if (req.method === "POST" && p === "/repos/alann/vault/git/blobs") {
       if (this.isEmpty) return reply(409, { message: "Git Repository is empty." });
+      if (this.secondaryRateLimitNextUploads > 0) {
+        this.secondaryRateLimitNextUploads--;
+        return reply(
+          403,
+          { message: "You have exceeded a secondary rate limit. Please wait a few minutes." },
+          { "retry-after": "2" }
+        );
+      }
       if (this.failAfterUploads !== null && this.uploadBlobCalls >= this.failAfterUploads) {
         throw new Error("net::ERR_NETWORK_CHANGED");
       }
@@ -350,14 +401,14 @@ function createFreshData(): VaultRelayData {
   };
 }
 
-describe("Vault Relay v3.0 — Crypto, Security & Commercial Onboarding", () => {
+describe("Vault Relay v3.2 — Self-Owned Auth, Crypto, NFC & QR Pairing", () => {
   it("computes exact Git blob SHA-1 matching git hash-object & round-trips large Base64", async () => {
     assert.equal(
       await gitBlobSha1(new Uint8Array(0)),
       "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391"
     );
 
-    const sample = "Unicode UTF-8 Vault Relay v3.0 check — Tiếng Việt & English!\n";
+    const sample = "Unicode UTF-8 Vault Relay v3.2 check — Tiếng Việt & English!\n";
     const expectedGitSha = execFileSync("git", ["hash-object", "--stdin"], {
       input: sample
     })
@@ -370,11 +421,39 @@ describe("Vault Relay v3.0 — Crypto, Security & Commercial Onboarding", () => 
     assert.deepEqual(base64ToBytes(bytesToBase64(big)), big);
   });
 
-  it("enforces hard path locks on data.json, workspace*.json, and .trash", () => {
-    assert.deepEqual(parseRepoSlug("https://github.com/alann5245-crypto/my-vault.git/"), {
-      owner: "alann5245-crypto",
+  it("enforces hard path locks, NFC normalization, and case-collision detection", () => {
+    // Strictly zero hardcoded author Client ID or shared App slug!
+    assert.equal(DEFAULT_GITHUB_APP_CLIENT_ID, "");
+    const devCfg = createDefaultDeviceConfig(true);
+    assert.equal(devCfg.oauthClientId, "");
+    assert.equal(devCfg.githubAppSlug, "");
+
+    assert.equal(
+      parseAppSlugInput("https://github.com/settings/apps/my-custom-vault-app"),
+      "my-custom-vault-app"
+    );
+    assert.equal(
+      parseAppSlugInput("https://github.com/apps/vault-relay-bob/installations/new"),
+      "vault-relay-bob"
+    );
+    const prefilledUrl = buildPrefilledGitHubAppUrl("vault-relay-bob");
+    assert.ok(prefilledUrl.includes("name=vault-relay-bob"));
+    assert.ok(prefilledUrl.includes("public=false"));
+    assert.ok(prefilledUrl.includes("url=https://obsidian.md"));
+
+    // macOS/iOS APFS NFD decomposed Vietnamese filename unifies with NFC
+    const nfd = "Ghi chú/Tiếng Việt.md".normalize("NFD");
+    const nfc = "Ghi chú/Tiếng Việt.md".normalize("NFC");
+    assert.notEqual(nfd, nfc);
+    assert.equal(normalizeVaultPath(nfd), nfc);
+
+    const collisions = findCaseCollisions(["Notes/Todo.md", "Notes/todo.md", "Unique.md"]);
+    assert.deepEqual([...collisions].sort(), ["Notes/Todo.md", "Notes/todo.md"]);
+
+    assert.deepEqual(parseRepoSlug("https://github.com/user/my-vault.git/"), {
+      owner: "user",
       repo: "my-vault",
-      normalized: "alann5245-crypto/my-vault"
+      normalized: "user/my-vault"
     });
     assert.equal(normalizeVaultPath("../secret.txt"), null);
     assert.equal(isProtectedPath(".obsidian/plugins/vault-relay/data.json", true), true);
@@ -385,17 +464,12 @@ describe("Vault Relay v3.0 — Crypto, Security & Commercial Onboarding", () => 
     assert.equal(isProtectedPath(".trash/old.md", true), true);
   });
 
-  it("supports GitHub App Device Flow (Iv... without broad OAuth scope) and ghu_ installation repo discovery", async () => {
-    const devCfg = createDefaultDeviceConfig(true);
-    assert.equal(devCfg.authMethod, "oauth-device");
-    assert.equal(devCfg.githubAppSlug, "vault-relay-sync");
-
+  it("supports GitHub App Device Flow, ghr_ client-side refresh without client_secret, and app_slug capture", async () => {
     const server = new FakeGitHubServer();
     server.returnGitHubAppToken = true;
 
     const flow = await startGitHubDeviceFlow("Iv23li_github_app", server.transport);
     assert.equal(flow.userCode, "WDJB-MJHT");
-    // GitHub App Device Flow omits legacy OAuth 'scope' so access stays strictly per-installed-repo!
     assert.deepEqual(server.lastDeviceCodeBody, { client_id: "Iv23li_github_app" });
 
     const p1 = await pollGitHubDeviceFlowToken("Iv23li_github_app", flow.deviceCode, server.transport);
@@ -405,13 +479,39 @@ describe("Vault Relay v3.0 — Crypto, Security & Commercial Onboarding", () => 
     assert.deepEqual(p2, { status: "slow_down", interval: 10 });
 
     const p3 = await pollGitHubDeviceFlowToken("Iv23li_github_app", flow.deviceCode, server.transport);
-    assert.deepEqual(p3, { status: "authorized", accessToken: "ghu_githubAppUserToken777" });
+    assert.deepEqual(p3, {
+      status: "authorized",
+      accessToken: "ghu_githubAppUserToken777",
+      refreshToken: "ghr_initialRefreshToken777",
+      expiresIn: 28800
+    });
+
+    // Refresh 8h ghu_ token client-side WITHOUT client_secret!
+    const refreshed = await refreshGitHubDeviceToken(
+      "Iv23li_github_app",
+      "ghr_initialRefreshToken777",
+      server.transport
+    );
+    assert.equal(refreshed.accessToken, "ghu_refreshedToken888");
+    assert.equal(refreshed.refreshToken, "ghr_rotatedRefreshToken999");
+    assert.deepEqual(server.lastRefreshBody, {
+      client_id: "Iv23li_github_app",
+      grant_type: "refresh_token",
+      refresh_token: "ghr_initialRefreshToken777"
+    });
 
     const login = await fetchGitHubUser("ghu_githubAppUserToken777", server.transport);
-    assert.equal(login, "alann5245-crypto");
+    assert.equal(login, "vault-user");
 
-    // ghu_ token queries /user/installations -> returns only the 1 granted private vault repo on 'master'!
-    const appRepos = await listGitHubRepos("ghu_githubAppUserToken777", server.transport);
+    let capturedSlug = "";
+    const appRepos = await listGitHubRepos(
+      "ghu_githubAppUserToken777",
+      server.transport,
+      (slug) => {
+        capturedSlug = slug;
+      }
+    );
+    assert.equal(capturedSlug, "vault-relay-user42");
     assert.deepEqual(appRepos, [
       { fullName: "alann/vault", isPrivate: true, defaultBranch: "master" }
     ]);
@@ -426,23 +526,31 @@ describe("Vault Relay v3.0 — Crypto, Security & Commercial Onboarding", () => 
     );
   });
 
-  it("generates zero-dependency SVG QR codes scannable by real optical QR decoders", () => {
+  it("generates zero-dependency SVG QR codes (including V13+ refresh tokens) scannable by real optical decoders", () => {
     const uri = encodePairingUri({
-      repo: "alann5245-crypto/private-vault",
-      branch: "master",
+      repo: "organization-workspace/my-personal-obsidian-knowledge-vault",
+      branch: "main",
       customBranchLocked: false,
-      authMethod: "manual-pat",
-      pat: "github_pat_11ABCDEFG0123456789_abcdefghijklmnopqrstuvwxyz0123456789"
+      authMethod: "oauth-device",
+      oauthClientId: "Iv23liAbCdEfGhIjKlMn",
+      githubAppSlug: "vault-relay-custom99",
+      pat: "ghu_11ABCDEFG0123456789abcdefghijk012345",
+      refreshToken:
+        "ghr_1B7a2e77838347a7e420ce178f2e7c6912e169246c34efb1234567890abcdefghijklmnop",
+      tokenExpiresAt: 1_800_000_000_000
     });
-    const svg = generateQrSvg(uri, 280);
+    const svg = generateQrSvg(uri, 300);
     assert.ok(svg.startsWith("<svg ") && svg.includes("<path d=\"M"));
 
     const decoded = decodePairingInput(uri);
-    assert.equal(decoded?.repo, "alann5245-crypto/private-vault");
-    assert.equal(decoded?.branch, "master");
-    assert.equal(decoded?.authMethod, "manual-pat");
+    assert.equal(decoded?.repo, "organization-workspace/my-personal-obsidian-knowledge-vault");
+    assert.equal(decoded?.githubAppSlug, "vault-relay-custom99");
+    assert.equal(
+      decoded?.refreshToken,
+      "ghr_1B7a2e77838347a7e420ce178f2e7c6912e169246c34efb1234567890abcdefghijklmnop"
+    );
+    assert.equal(decoded?.tokenExpiresAt, 1_800_000_000_000);
 
-    // If rsvg-convert & zbarimg are present in the test environment, perform live optical QR scan!
     const hasRsvg = spawnSync("which", ["rsvg-convert"]).status === 0;
     const hasZbar = spawnSync("which", ["zbarimg"]).status === 0;
     if (hasRsvg && hasZbar) {
@@ -582,5 +690,122 @@ describe("Vault Relay v3.0 — Auto-Branch, Public Repo Gate & Active-Node Sync"
     assert.equal(laptopVault.getText("Daily/Today.md"), "Mobile 500-word note");
     assert.equal(server.getRemoteText("Daily/Today.md"), "Mobile 500-word note");
     assert.equal(await countPendingLocalChanges(data, laptopVault), 0);
+  });
+
+  it("pauses once on populated 2nd device first sync and honors prefer-cloud safely", async () => {
+    const server = new FakeGitHubServer();
+    await server.putRemoteText("Welcome.md", "Important Cloud Welcome Note");
+    await server.putRemoteText("CloudOnly.md", "Existing Cloud Note");
+
+    const phoneVault = new MemoryVault();
+    phoneVault.putText("Welcome.md", "Default Obsidian Mobile Template");
+    phoneVault.putText("PhoneDraft.md", "Quick note jotted before pairing");
+
+    const data = createFreshData();
+    const client = new GitHubRelayClient({
+      owner: "alann",
+      repo: "vault",
+      branch: "main",
+      pat: "ghp_test",
+      transport: server.transport
+    });
+
+    let emittedGateSnap: any = null;
+    await assert.rejects(
+      () =>
+        runThreeStepSync({
+          data,
+          device: createDefaultDeviceConfig(true),
+          vault: phoneVault,
+          client,
+          saveData: async () => {},
+          onProgress: (s) => {
+            emittedGateSnap = s;
+          }
+        }),
+      (err: unknown) => err instanceof VaultRelayError && err.kind === "first-sync-gate"
+    );
+
+    assert.equal(emittedGateSnap?.stage, "first-sync-choice");
+    assert.deepEqual(emittedGateSnap?.firstSyncConflicts, ["Welcome.md"]);
+    assert.equal(server.uploadBlobCalls, 0);
+
+    // User taps "Use Cloud Version": local Welcome.md moves safely to Trash, Cloud Welcome.md downloads,
+    // and local-only PhoneDraft.md still uploads!
+    const snap = await runThreeStepSync({
+      data,
+      device: createDefaultDeviceConfig(true),
+      vault: phoneVault,
+      client,
+      firstSyncStrategy: "prefer-cloud",
+      saveData: async () => {}
+    });
+
+    assert.equal(snap.pulledCount, 2);
+    assert.equal(snap.pushedCount, 1);
+    assert.deepEqual(phoneVault.trashed, ["Welcome.md"]);
+    assert.equal(phoneVault.getText("Welcome.md"), "Important Cloud Welcome Note");
+    assert.equal(phoneVault.getText("CloudOnly.md"), "Existing Cloud Note");
+    assert.equal(server.getRemoteText("PhoneDraft.md"), "Quick note jotted before pairing");
+  });
+
+  it("auto-refreshes expired 401 tokens, backs off on 403 Secondary Rate Limits, unifies NFD/NFC, and skips case-duplicates", async () => {
+    const server = new FakeGitHubServer();
+    server.rejectExpiredToken = "ghu_expired_8h_token";
+    server.secondaryRateLimitNextUploads = 1;
+
+    // Cloud has NFC Vietnamese filename + uppercase Todo.md
+    const nfcVi = "Ghi chú/Tiếng Việt.md".normalize("NFC");
+    const nfdVi = "Ghi chú/Tiếng Việt.md".normalize("NFD");
+    await server.putRemoteText(nfcVi, "Same content across macOS and Windows");
+    await server.putRemoteText("Notes/Todo.md", "Cloud uppercase Todo");
+
+    const macVault = new MemoryVault();
+    // macOS APFS lists path in decomposed NFD with identical content -> must NOT re-upload or duplicate!
+    macVault.putText(nfdVi, "Same content across macOS and Windows");
+    // Case-only collision on local -> must skip both Notes/Todo.md and Notes/todo.md safely!
+    macVault.putText("Notes/todo.md", "Local lowercase todo");
+    macVault.putText("FreshNote.md", "Uploaded after 401 refresh + secondary rate limit retry");
+
+    let rateWaitReported = 0;
+    let authRefreshCalls = 0;
+    const client = new GitHubRelayClient({
+      owner: "alann",
+      repo: "vault",
+      branch: "main",
+      pat: "ghu_expired_8h_token",
+      transport: server.transport,
+      sleepFn: async () => {},
+      onRateLimitWait: (sec) => {
+        rateWaitReported = sec;
+      },
+      onAuthRefresh: async () => {
+        authRefreshCalls++;
+        const r = await refreshGitHubDeviceToken("Iv23li_app", "ghr_valid", server.transport);
+        return r.accessToken;
+      }
+    });
+
+    const data = createFreshData();
+    const snap = await runThreeStepSync({
+      data,
+      device: createDefaultDeviceConfig(false),
+      vault: macVault,
+      client,
+      sleepFn: async () => {},
+      saveData: async () => {}
+    });
+
+    assert.equal(authRefreshCalls, 1);
+    assert.equal(rateWaitReported, 2);
+    assert.equal(snap.pulledCount, 0); // NFD matched NFC SHA-1 cleanly!
+    assert.equal(snap.pushedCount, 1); // Only FreshNote.md uploaded
+    assert.deepEqual(snap.caseCollisionPaths, ["Notes/Todo.md", "Notes/todo.md"]);
+    assert.equal(macVault.getText("Notes/todo.md"), "Local lowercase todo");
+    assert.equal(server.getRemoteText("Notes/Todo.md"), "Cloud uppercase Todo");
+    assert.equal(
+      server.getRemoteText("FreshNote.md"),
+      "Uploaded after 401 refresh + secondary rate limit retry"
+    );
   });
 });

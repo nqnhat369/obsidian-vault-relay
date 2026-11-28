@@ -2,13 +2,22 @@ import { App, Modal, Notice, Platform, setIcon } from "obsidian";
 import {
   type DeviceFlowPollResult,
   type DeviceFlowStart,
+  FINE_GRAINED_PAT_URL,
   GITHUB_NEW_PRIVATE_REPO_URL,
   GITHUB_SIGNUP_URL,
-  PREFILLED_GITHUB_APP_NEW_URL,
   type UserRepoSummary,
-  buildGitHubAppInstallUrl
+  VaultRelayError,
+  buildGitHubAppInstallUrl,
+  buildPrefilledGitHubAppUrl,
+  generateSuggestedAppSlug,
+  parseAppSlugInput
 } from "./github-api.ts";
-import type { DeviceLocalConfig, OverwriteRecord, SyncSnapshot } from "./types.ts";
+import type {
+  DeviceLocalConfig,
+  FirstSyncStrategy,
+  OverwriteRecord,
+  SyncSnapshot
+} from "./types.ts";
 
 export interface SyncPulseModalHost {
   getRepoLabel(): string;
@@ -18,6 +27,7 @@ export interface SyncPulseModalHost {
   getDeviceConfig(): DeviceLocalConfig;
   hasEffectiveClientId(): boolean;
   saveClientIdFromOnboarding(clientId: string, appSlug?: string): void;
+  saveManualTokenFromOnboarding(pat: string): Promise<void>;
   beginDeviceFlow(): Promise<DeviceFlowStart>;
   pollDeviceFlowStep(deviceCode: string): Promise<DeviceFlowPollResult>;
   fetchAccessibleRepos(): Promise<UserRepoSummary[]>;
@@ -28,7 +38,7 @@ export interface SyncPulseModalHost {
   hasToken(): boolean;
   isConfigured(): boolean;
   openPluginSettings(): void;
-  triggerSyncFromModal(): Promise<void>;
+  triggerSyncFromModal(firstSyncStrategy?: FirstSyncStrategy): Promise<void>;
   handleUndoOverwrite(overwriteId: string): Promise<void>;
   dismissOverwrite(overwriteId: string): Promise<void>;
   openCommitOnGitHub(commitSha: string): void;
@@ -53,12 +63,17 @@ export class SyncPulseModal extends Modal {
   private reposLoadedOnce = false;
   private availableRepos: UserRepoSummary[] = [];
   private tempClientId = "";
+  private tempAppSlug = "";
+  private useInlinePat = false;
+  private tempManualPat = "";
+  private savingManualPat = false;
   private focusHandler: (() => void) | null = null;
 
   constructor(app: App, host: SyncPulseModalHost, autoStart: boolean) {
     super(app);
     this.host = host;
     this.autoStart = autoStart;
+    this.tempAppSlug = host.getDeviceConfig().githubAppSlug || generateSuggestedAppSlug();
   }
 
   onOpen(): void {
@@ -131,6 +146,7 @@ export class SyncPulseModal extends Modal {
       snap.finishedAt !== null &&
       snap.overwrites.length === 0 &&
       snap.skippedLargePaths.length === 0 &&
+      snap.caseCollisionPaths.length === 0 &&
       this.scheduledFinishTs !== snap.finishedAt
     ) {
       this.scheduledFinishTs = snap.finishedAt;
@@ -181,6 +197,9 @@ export class SyncPulseModal extends Modal {
       window.open(flow.verificationUri, "_blank");
       this.beginPollingDeviceFlow(flow);
     } catch (err) {
+      if (err instanceof VaultRelayError && err.kind === "rate-limit") {
+        this.useInlinePat = true;
+      }
       new Notice(err instanceof Error ? err.message : String(err));
     } finally {
       this.startingFlow = false;
@@ -257,25 +276,93 @@ export class SyncPulseModal extends Modal {
     repoPill.createSpan({ cls: "vr-mono", text: repoText });
 
     // ═══════════════════════════════════════════════════════════════════════
-    // ONBOARDING STEP A: Not Signed In Yet (Zero-Settings 1-Click Login)
+    // ONBOARDING STEP A: Not Signed In Yet (Self-Owned App or Inline Token)
     // ═══════════════════════════════════════════════════════════════════════
     if (!hasToken) {
+      if (this.useInlinePat) {
+        const patBox = root.createDiv({ cls: "vr-stage-box" });
+        patBox.createDiv({
+          cls: "vr-status-row",
+          text: "Single-Repo Personal Token (No hourly limit)"
+        });
+        patBox.createDiv({
+          cls: "vr-qr-caption",
+          text: "On GitHub: select 'Only select repositories' → your 1 private vault → Permissions: Contents (Read and write)."
+        });
+        const openTokenBtn = patBox.createEl("button", {
+          cls: "vr-btn",
+          text: "1. Open GitHub Token Page ↗"
+        });
+        openTokenBtn.addEventListener("click", () => {
+          window.open(FINE_GRAINED_PAT_URL, "_blank");
+        });
+
+        const patInput = patBox.createEl("input", {
+          cls: "vr-pair-input",
+          attr: {
+            type: "password",
+            placeholder: "2. Paste token (github_pat_...)",
+            autocomplete: "off"
+          }
+        });
+        patInput.value = this.tempManualPat;
+        patInput.addEventListener("input", () => {
+          this.tempManualPat = patInput.value;
+        });
+
+        const footer = root.createDiv({ cls: "vr-footer" });
+        const savePatBtn = footer.createEl("button", {
+          cls: "vr-btn vr-btn-accent vr-btn-main",
+          text: this.savingManualPat ? "Connecting..." : "Save Token & Continue"
+        });
+        savePatBtn.disabled = this.savingManualPat;
+        savePatBtn.addEventListener("click", async () => {
+          if (!this.tempManualPat.trim()) {
+            new Notice("Paste your github_pat_... token first.");
+            return;
+          }
+          this.savingManualPat = true;
+          this.render();
+          try {
+            await this.host.saveManualTokenFromOnboarding(this.tempManualPat.trim());
+            this.tempManualPat = "";
+            this.useInlinePat = false;
+            await this.refreshReposForOnboarding(true);
+          } catch (err) {
+            new Notice(err instanceof Error ? err.message : String(err));
+          } finally {
+            this.savingManualPat = false;
+            this.render();
+          }
+        });
+
+        const backBtn = footer.createEl("button", {
+          cls: "vr-btn",
+          text: "← App Login"
+        });
+        backBtn.addEventListener("click", () => {
+          this.useInlinePat = false;
+          this.render();
+        });
+        return;
+      }
+
       if (!this.host.hasEffectiveClientId()) {
         const box = root.createDiv({ cls: "vr-stage-box" });
         box.createDiv({
           cls: "vr-status-row",
-          text: "One-time App ID setup (15s)"
+          text: "One-time Personal App setup (15s)"
         });
         box.createDiv({
           cls: "vr-qr-caption",
-          text: "Click step 1 (fields are pre-filled: tick 'Enable Device Flow' & uncheck 'Expire tokens'), then paste your Iv... Client ID once:"
+          text: "Click step 1 (pre-filled on your own GitHub account: tick 'Enable Device Flow' → Create GitHub App), then paste your Iv... Client ID:"
         });
         const openPreBtn = box.createEl("button", {
           cls: "vr-btn",
           text: "1. Open Pre-filled GitHub App Form ↗"
         });
         openPreBtn.addEventListener("click", () => {
-          window.open(PREFILLED_GITHUB_APP_NEW_URL, "_blank");
+          window.open(buildPrefilledGitHubAppUrl(this.tempAppSlug), "_blank");
         });
 
         const idInput = box.createEl("input", {
@@ -285,6 +372,18 @@ export class SyncPulseModal extends Modal {
         idInput.value = this.tempClientId;
         idInput.addEventListener("input", () => {
           this.tempClientId = idInput.value;
+        });
+
+        const slugInput = box.createEl("input", {
+          cls: "vr-pair-input",
+          attr: {
+            type: "text",
+            placeholder: "App slug (or paste GitHub App URL if renamed)"
+          }
+        });
+        slugInput.value = this.tempAppSlug;
+        slugInput.addEventListener("input", () => {
+          this.tempAppSlug = slugInput.value;
         });
 
         const footer = root.createDiv({ cls: "vr-footer" });
@@ -297,7 +396,8 @@ export class SyncPulseModal extends Modal {
             new Notice("Paste your Iv... Client ID first.");
             return;
           }
-          this.host.saveClientIdFromOnboarding(this.tempClientId.trim());
+          const cleanSlug = parseAppSlugInput(this.tempAppSlug);
+          this.host.saveClientIdFromOnboarding(this.tempClientId.trim(), cleanSlug);
           void this.launchOneClickLogin();
         });
 
@@ -308,6 +408,17 @@ export class SyncPulseModal extends Modal {
         pairBtn.addEventListener("click", () => {
           this.close();
           this.host.openPairReceiveModal();
+        });
+
+        const altRow = root.createDiv({ cls: "vr-autoclose-hint" });
+        altRow.createSpan({ text: "Prefer a direct token?" });
+        const patLink = altRow.createEl("button", {
+          cls: "vr-link-btn",
+          text: "Paste Single-Repo Token →"
+        });
+        patLink.addEventListener("click", () => {
+          this.useInlinePat = true;
+          this.render();
         });
         return;
       }
@@ -352,7 +463,6 @@ export class SyncPulseModal extends Modal {
       });
 
       const pairRow = root.createDiv({ cls: "vr-autoclose-hint" });
-      pairRow.createSpan({ text: "Already set up on Laptop?" });
       const pairLink = pairRow.createEl("button", {
         cls: "vr-link-btn",
         text: "Pair via QR Code →"
@@ -360,6 +470,15 @@ export class SyncPulseModal extends Modal {
       pairLink.addEventListener("click", () => {
         this.close();
         this.host.openPairReceiveModal();
+      });
+
+      const patLink = pairRow.createEl("button", {
+        cls: "vr-link-btn",
+        text: "Use Single-Repo Token →"
+      });
+      patLink.addEventListener("click", () => {
+        this.useInlinePat = true;
+        this.render();
       });
 
       const newBox = root.createDiv({ cls: "vr-stage-box" });
@@ -414,18 +533,29 @@ export class SyncPulseModal extends Modal {
       } else if (this.reposLoadedOnce) {
         box.createDiv({
           cls: "vr-qr-caption",
-          text: "Grant Vault Relay access to your 1 private vault repository on GitHub (auto-detects when you return here):"
+          text: "Grant your GitHub App access to 1 private vault repository on GitHub (auto-detects when you return here):"
         });
       }
 
       const actions = root.createDiv({ cls: "vr-footer" });
-      const grantBtn = actions.createEl("button", {
-        cls: "vr-btn vr-btn-accent vr-btn-main",
-        text: "Choose Repo on GitHub ↗"
-      });
-      grantBtn.addEventListener("click", () => {
-        window.open(buildGitHubAppInstallUrl(device.githubAppSlug), "_blank");
-      });
+      if (device.authMethod === "oauth-device") {
+        const grantBtn = actions.createEl("button", {
+          cls: "vr-btn vr-btn-accent vr-btn-main",
+          text: "Choose Repo on GitHub ↗"
+        });
+        grantBtn.addEventListener("click", () => {
+          window.open(buildGitHubAppInstallUrl(device.githubAppSlug), "_blank");
+        });
+      } else {
+        const reloadBtn = actions.createEl("button", {
+          cls: "vr-btn vr-btn-accent vr-btn-main",
+          text: this.loadingRepos ? "Loading..." : "Reload Repositories"
+        });
+        reloadBtn.disabled = this.loadingRepos;
+        reloadBtn.addEventListener("click", () => {
+          void this.refreshReposForOnboarding(true);
+        });
+      }
 
       const newRepoBtn = actions.createEl("button", {
         cls: "vr-btn",
@@ -460,6 +590,49 @@ export class SyncPulseModal extends Modal {
       return;
     }
 
+    // ─── One-Time First-Sync Safety Gate (Populated 2nd Device) ───
+    if (snap.stage === "first-sync-choice") {
+      this.userPinnedOpen = true;
+      this.cancelAutoClose();
+
+      const gate = root.createDiv({ cls: "vr-advisory" });
+      const gIcon = gate.createSpan({ cls: "vr-adv-icon", attr: { "aria-hidden": "true" } });
+      setIcon(gIcon, "shield-alert");
+      const gBody = gate.createDiv();
+      gBody.createDiv({
+        cls: "vr-status-row",
+        text: `First sync check (${snap.firstSyncConflicts.length} differing note${snap.firstSyncConflicts.length > 1 ? "s" : ""})`
+      });
+      gBody.createDiv({
+        text: "Both this Vault and GitHub already contain notes with the same name. Choose which copy wins for this first sync (replaced local copies are kept safely in Obsidian Trash):"
+      });
+
+      const sampleList = root.createDiv({ cls: "vr-file-list" });
+      for (const p of snap.firstSyncConflicts.slice(0, 6)) {
+        const row = sampleList.createDiv({ cls: "vr-file-row" });
+        row.createSpan({ cls: "vr-file-badge is-del", text: "⇄" });
+        row.createSpan({ cls: "vr-file-path", text: p });
+      }
+
+      const footer = root.createDiv({ cls: "vr-footer" });
+      const cloudBtn = footer.createEl("button", {
+        cls: "vr-btn vr-btn-accent vr-btn-main",
+        text: "Use Cloud Version"
+      });
+      cloudBtn.addEventListener("click", () => {
+        void this.host.triggerSyncFromModal("prefer-cloud");
+      });
+
+      const localBtn = footer.createEl("button", {
+        cls: "vr-btn vr-btn-main",
+        text: "Push This Device"
+      });
+      localBtn.addEventListener("click", () => {
+        void this.host.triggerSyncFromModal("prefer-local");
+      });
+      return;
+    }
+
     // ─── 2. Plain-English 3-Stage Track (Check · Sync · Saved) ───
     const stageCls =
       snap.stage === "error" ? " is-error" : snap.stage === "offline" ? " is-offline" : "";
@@ -478,6 +651,25 @@ export class SyncPulseModal extends Modal {
 
     const statusRow = stageBox.createDiv({ cls: "vr-status-row" });
     statusRow.createSpan({ text: snap.statusLine });
+
+    // ─── Cross-OS Case-Collision & Oversized File Advisories ───
+    if (snap.caseCollisionPaths.length > 0) {
+      const warn = root.createDiv({ cls: "vr-advisory" });
+      const wIcon = warn.createSpan({ cls: "vr-adv-icon", attr: { "aria-hidden": "true" } });
+      setIcon(wIcon, "alert-triangle");
+      warn.createSpan({
+        text: `Skipped case-duplicate filename(s) to prevent cross-OS overwrite: ${snap.caseCollisionPaths.slice(0, 3).join(", ")}. Rename one copy.`
+      });
+    }
+
+    if (snap.skippedLargePaths.length > 0) {
+      const warn = root.createDiv({ cls: "vr-advisory" });
+      const wIcon = warn.createSpan({ cls: "vr-adv-icon", attr: { "aria-hidden": "true" } });
+      setIcon(wIcon, "alert-triangle");
+      warn.createSpan({
+        text: `Skipped ${snap.skippedLargePaths.length} file(s) over size limit: ${snap.skippedLargePaths.slice(0, 2).join(", ")}.`
+      });
+    }
 
     // ─── 3. Compact Changed File Feed ───
     if (snap.changes.length > 0) {

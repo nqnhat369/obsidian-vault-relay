@@ -2,7 +2,17 @@ export type TriggerMode = "manual" | "smart-auto";
 
 export type AuthMethod = "oauth-device" | "manual-pat";
 
-export type SyncStage = "idle" | "scan" | "diff" | "commit" | "done" | "offline" | "error";
+export type SyncStage =
+  | "idle"
+  | "scan"
+  | "diff"
+  | "commit"
+  | "done"
+  | "offline"
+  | "first-sync-choice"
+  | "error";
+
+export type FirstSyncStrategy = "prefer-cloud" | "prefer-local";
 
 export interface SyncFileChange {
   path: string;
@@ -31,6 +41,8 @@ export interface SyncSnapshot {
   changes: SyncFileChange[];
   overwrites: OverwriteRecord[];
   skippedLargePaths: string[];
+  caseCollisionPaths: string[];
+  firstSyncConflicts: string[];
   commitSha: string | null;
   errorMessage: string | null;
   finishedAt: number | null;
@@ -73,6 +85,8 @@ export interface DeviceLocalConfig {
   githubAppSlug: string;
   githubUserLogin: string;
   pat: string;
+  refreshToken: string;
+  tokenExpiresAt: number | null;
   deviceLabel: string;
   triggerMode: TriggerMode;
   autoPullOnOpen: boolean;
@@ -100,9 +114,11 @@ export function createDefaultDeviceConfig(isMobile: boolean): DeviceLocalConfig 
   return {
     authMethod: "oauth-device",
     oauthClientId: "",
-    githubAppSlug: "vault-relay-sync",
+    githubAppSlug: "",
     githubUserLogin: "",
     pat: "",
+    refreshToken: "",
+    tokenExpiresAt: null,
     deviceLabel: isMobile ? "Mobile" : "Laptop",
     triggerMode: "manual",
     autoPullOnOpen: true,
@@ -124,6 +140,8 @@ export function createIdleSnapshot(): SyncSnapshot {
     changes: [],
     overwrites: [],
     skippedLargePaths: [],
+    caseCollisionPaths: [],
+    firstSyncConflicts: [],
     commitSha: null,
     errorMessage: null,
     finishedAt: null

@@ -1,7 +1,14 @@
-import { gitBlobSha1, isProtectedPath, mapConcurrent, normalizeVaultPath } from "./crypto-git.ts";
+import {
+  findCaseCollisions,
+  gitBlobSha1,
+  isProtectedPath,
+  mapConcurrent,
+  normalizeVaultPath
+} from "./crypto-git.ts";
 import { GitHubRelayClient, VaultRelayError } from "./github-api.ts";
 import {
   type DeviceLocalConfig,
+  type FirstSyncStrategy,
   type OverwriteRecord,
   type SyncSnapshot,
   type VaultRelayData,
@@ -28,20 +35,29 @@ export interface SyncRunContext {
   vault: VaultStoragePort;
   client: GitHubRelayClient;
   saveData: () => Promise<void>;
+  firstSyncStrategy?: FirstSyncStrategy;
+  paceDelayMs?: number;
+  sleepFn?: (ms: number) => Promise<void>;
   onProgress?: (snapshot: SyncSnapshot) => void;
   now?: () => Date;
 }
 
 const BLOB_CACHE_TTL_MS = 45 * 60 * 1000;
 const MOBILE_SAFE_CONCURRENCY = 3;
+const LARGE_VAULT_UPLOAD_THRESHOLD = 40;
 const MAX_RECENT_OVERWRITES = 20;
+
+const defaultSleep = (ms: number): Promise<void> =>
+  new Promise((resolve) => setTimeout(resolve, ms));
 
 function emit(ctx: SyncRunContext, snap: SyncSnapshot): void {
   ctx.onProgress?.({
     ...snap,
     changes: [...snap.changes],
     overwrites: [...snap.overwrites],
-    skippedLargePaths: [...snap.skippedLargePaths]
+    skippedLargePaths: [...snap.skippedLargePaths],
+    caseCollisionPaths: [...snap.caseCollisionPaths],
+    firstSyncConflicts: [...snap.firstSyncConflicts]
   });
 }
 
@@ -73,7 +89,7 @@ export async function countPendingLocalChanges(
     if (cached && cached.mtime === st.mtime && cached.size === st.size) {
       sha = cached.sha;
     } else {
-      const bytes = await vault.readBinary(norm);
+      const bytes = await vault.readBinary(st.path);
       sha = await gitBlobSha1(bytes);
       data.localHashCache[norm] = { mtime: st.mtime, size: st.size, sha };
     }
@@ -96,7 +112,15 @@ export async function runThreeStepSync(ctx: SyncRunContext): Promise<SyncSnapsho
   const snap = createIdleSnapshot();
   snap.running = true;
   const nowFn = ctx.now ?? (() => new Date());
+  const sleepFn = ctx.sleepFn ?? defaultSleep;
   const maxBytes = Math.max(1, ctx.data.maxFileSizeMB) * 1024 * 1024;
+
+  const prevRateHandler = ctx.client.onRateLimitWait;
+  ctx.client.onRateLimitWait = (waitSec: number) => {
+    prevRateHandler?.(waitSec);
+    snap.statusLine = `GitHub burst pause — resuming in ${waitSec}s...`;
+    emit(ctx, snap);
+  };
 
   try {
     for (let attempt = 0; attempt < 2; attempt++) {
@@ -126,7 +150,7 @@ export async function runThreeStepSync(ctx: SyncRunContext): Promise<SyncSnapsho
       }
 
       const rawLocalStats = await ctx.vault.listFiles(ctx.data.syncObsidianConfig);
-      const localMap = new Map<string, { sha: string; stat: LocalFileStat }>();
+      const localMap = new Map<string, { sha: string; stat: LocalFileStat; rawPath: string }>();
       const oversizedSet = new Set<string>();
       snap.skippedLargePaths = [];
 
@@ -145,11 +169,11 @@ export async function runThreeStepSync(ctx: SyncRunContext): Promise<SyncSnapsho
         if (cached && cached.mtime === st.mtime && cached.size === st.size) {
           sha = cached.sha;
         } else {
-          const bytes = await ctx.vault.readBinary(norm);
+          const bytes = await ctx.vault.readBinary(st.path);
           sha = await gitBlobSha1(bytes);
           ctx.data.localHashCache[norm] = { mtime: st.mtime, size: st.size, sha };
         }
-        localMap.set(norm, { sha, stat: st });
+        localMap.set(norm, { sha, stat: st, rawPath: st.path });
       }
 
       for (const cachedPath of Object.keys(ctx.data.localHashCache)) {
@@ -158,13 +182,39 @@ export async function runThreeStepSync(ctx: SyncRunContext): Promise<SyncSnapsho
         }
       }
 
+      const caseCollisions = findCaseCollisions([...remoteMap.keys(), ...localMap.keys()]);
+      snap.caseCollisionPaths = [...caseCollisions].sort();
+
       const allPaths = new Set<string>([
         ...remoteMap.keys(),
         ...localMap.keys(),
         ...Object.keys(ctx.data.lastSyncedSha)
       ]);
 
-      const toPull: Array<{ path: string; remoteSha: string }> = [];
+      // ─── One-Time First-Sync Safety Gate (Populated 2nd Device vs Cloud) ───
+      const isFirstSync = Object.keys(ctx.data.lastSyncedSha).length === 0 && attempt === 0;
+      if (isFirstSync) {
+        const differingOverlaps: string[] = [];
+        for (const path of allPaths) {
+          if (oversizedSet.has(path) || caseCollisions.has(path)) continue;
+          if (isProtectedPath(path, ctx.data.syncObsidianConfig)) continue;
+          const L = localMap.get(path)?.sha;
+          const R = remoteMap.get(path);
+          if (L && R && L !== R) {
+            differingOverlaps.push(path);
+          }
+        }
+        if (differingOverlaps.length > 0 && !ctx.firstSyncStrategy) {
+          differingOverlaps.sort();
+          snap.firstSyncConflicts = differingOverlaps;
+          throw new VaultRelayError(
+            "first-sync-gate",
+            `First sync: ${differingOverlaps.length} note${differingOverlaps.length > 1 ? "s" : ""} exist in both this Vault and GitHub with different content.`
+          );
+        }
+      }
+
+      const toPull: Array<{ path: string; remoteSha: string; trashLocalFirst?: boolean }> = [];
       const toTrashLocal: string[] = [];
       const toPush: Array<{
         path: string;
@@ -180,7 +230,7 @@ export async function runThreeStepSync(ctx: SyncRunContext): Promise<SyncSnapsho
       let baselineTouched = metaChanged;
 
       for (const path of allPaths) {
-        if (oversizedSet.has(path)) continue;
+        if (oversizedSet.has(path) || caseCollisions.has(path)) continue;
         if (isProtectedPath(path, ctx.data.syncObsidianConfig)) {
           if (ctx.data.lastSyncedSha[path]) {
             delete ctx.data.lastSyncedSha[path];
@@ -206,6 +256,11 @@ export async function runThreeStepSync(ctx: SyncRunContext): Promise<SyncSnapsho
             ctx.data.lastSyncedSha[path] = R;
             baselineTouched = true;
           }
+          continue;
+        }
+
+        if (isFirstSync && ctx.firstSyncStrategy === "prefer-cloud" && L && R && L !== R) {
+          toPull.push({ path, remoteSha: R, trashLocalFirst: true });
           continue;
         }
 
@@ -248,8 +303,13 @@ export async function runThreeStepSync(ctx: SyncRunContext): Promise<SyncSnapsho
 
       if (toPull.length > 0) {
         let pulledDone = 0;
+        const batchSavePull = toPull.length > 25;
         await mapConcurrent(toPull, MOBILE_SAFE_CONCURRENCY, async (item) => {
           const bytes = await ctx.client.downloadBlob(item.remoteSha);
+          if (item.trashLocalFirst) {
+            const localEntry = localMap.get(item.path);
+            await ctx.vault.trashFile(localEntry?.rawPath ?? item.path);
+          }
           const st = await ctx.vault.writeBinary(item.path, bytes);
           ctx.data.lastSyncedSha[item.path] = item.remoteSha;
           ctx.data.localHashCache[item.path] = {
@@ -263,12 +323,18 @@ export async function runThreeStepSync(ctx: SyncRunContext): Promise<SyncSnapsho
           snap.statusLine = `Downloading ${pulledDone}/${toPull.length}: ${item.path}`;
           snap.progressRatio = 0.15 + 0.35 * (pulledDone / toPull.length);
           emit(ctx, snap);
-          await ctx.saveData();
+          if (!batchSavePull || pulledDone % 10 === 0) {
+            await ctx.saveData();
+          }
         });
+        if (batchSavePull) {
+          await ctx.saveData();
+        }
       }
 
       for (const delPath of toTrashLocal) {
-        await ctx.vault.trashFile(delPath);
+        const localEntry = localMap.get(delPath);
+        await ctx.vault.trashFile(localEntry?.rawPath ?? delPath);
         delete ctx.data.lastSyncedSha[delPath];
         delete ctx.data.localHashCache[delPath];
         snap.trashedCount++;
@@ -307,7 +373,8 @@ export async function runThreeStepSync(ctx: SyncRunContext): Promise<SyncSnapsho
       if (remoteSnap.isEmptyRepo || !headCommitSha || !baseTreeSha) {
         if (remainingPushes.length > 0) {
           const first = remainingPushes[0];
-          const firstBytes = await ctx.vault.readBinary(first.path);
+          const firstRawPath = localMap.get(first.path)?.rawPath ?? first.path;
+          const firstBytes = await ctx.vault.readBinary(firstRawPath);
           const boot = await ctx.client.bootstrapEmptyRepoFirstFile(first.path, firstBytes, commitMsg);
           headCommitSha = boot.commitSha;
           baseTreeSha = boot.treeSha;
@@ -342,16 +409,33 @@ export async function runThreeStepSync(ctx: SyncRunContext): Promise<SyncSnapsho
           let uploadedSoFar = 0;
 
           if (toUploadEntries.length > 0) {
-            await mapConcurrent(toUploadEntries, MOBILE_SAFE_CONCURRENCY, async ([, samplePath]) => {
-              const bytes = await ctx.vault.readBinary(samplePath);
-              const remoteBlobSha = await ctx.client.uploadBlob(bytes);
-              ctx.data.uploadedBlobCache[remoteBlobSha] = nowFn().getTime();
-              uploadedSoFar++;
-              snap.statusLine = `Saving ${uploadedSoFar}/${toUploadEntries.length}: ${samplePath}`;
-              snap.progressRatio = 0.6 + 0.32 * (uploadedSoFar / toUploadEntries.length);
-              emit(ctx, snap);
-              await ctx.saveData();
-            });
+            const isLargeUpload = toUploadEntries.length > LARGE_VAULT_UPLOAD_THRESHOLD;
+            const uploadConcurrency = isLargeUpload ? 2 : MOBILE_SAFE_CONCURRENCY;
+            const paceMs = isLargeUpload ? (ctx.paceDelayMs ?? 50) : 0;
+            const batchSaveUpload = toUploadEntries.length > 25;
+
+            try {
+              await mapConcurrent(toUploadEntries, uploadConcurrency, async ([, samplePath]) => {
+                const rawSamplePath = localMap.get(samplePath)?.rawPath ?? samplePath;
+                const bytes = await ctx.vault.readBinary(rawSamplePath);
+                const remoteBlobSha = await ctx.client.uploadBlob(bytes);
+                ctx.data.uploadedBlobCache[remoteBlobSha] = nowFn().getTime();
+                uploadedSoFar++;
+                snap.statusLine = `Saving ${uploadedSoFar}/${toUploadEntries.length}: ${samplePath}`;
+                snap.progressRatio = 0.6 + 0.32 * (uploadedSoFar / toUploadEntries.length);
+                emit(ctx, snap);
+                if (!batchSaveUpload || uploadedSoFar % 10 === 0) {
+                  await ctx.saveData();
+                }
+                if (paceMs > 0) {
+                  await sleepFn(paceMs);
+                }
+              });
+            } finally {
+              if (batchSaveUpload && uploadedSoFar > 0) {
+                await ctx.saveData();
+              }
+            }
           }
 
           snap.statusLine = "Finalizing cloud save...";
@@ -451,16 +535,23 @@ export async function runThreeStepSync(ctx: SyncRunContext): Promise<SyncSnapsho
     snap.finishedAt = nowFn().getTime();
     const isOffline = err instanceof VaultRelayError && err.kind === "offline";
     const isPubBlocked = err instanceof VaultRelayError && err.kind === "public-repo-blocked";
+    const isFirstSyncGate = err instanceof VaultRelayError && err.kind === "first-sync-gate";
     if (isPubBlocked) {
       ctx.data.lastKnownPrivate = false;
       await ctx.saveData();
     }
     snap.publicRepoBlocked = isPubBlocked;
-    snap.stage = isOffline ? "offline" : "error";
+    snap.stage = isFirstSyncGate
+      ? "first-sync-choice"
+      : isOffline
+        ? "offline"
+        : "error";
     snap.errorMessage = err instanceof Error ? err.message : String(err);
     snap.statusLine = snap.errorMessage;
     emit(ctx, snap);
     throw err;
+  } finally {
+    ctx.client.onRateLimitWait = prevRateHandler;
   }
 }
 
@@ -471,6 +562,7 @@ export function buildLastSyncSummary(snap: SyncSnapshot): string {
   const removed = snap.trashedCount + snap.deletedRemoteCount;
   if (removed > 0) parts.push(`✕ ${removed}`);
   if (snap.overwrites.length > 0) parts.push(`↺ ${snap.overwrites.length} replaced`);
+  if (snap.caseCollisionPaths.length > 0) parts.push(`⚠ ${snap.caseCollisionPaths.length} case-dup`);
   return parts.length > 0 ? parts.join("  •  ") : "All notes synced";
 }
 

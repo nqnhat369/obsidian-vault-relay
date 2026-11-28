@@ -59,13 +59,42 @@ export async function gitBlobSha1(bytes: Uint8Array): Promise<string> {
 }
 
 export function normalizeVaultPath(raw: string): string | null {
-  const cleaned = raw.replace(/\\/g, "/").replace(/^\/+/, "").replace(/^\.\//, "").trim();
+  const cleaned = raw
+    .normalize("NFC")
+    .replace(/\\/g, "/")
+    .replace(/^\/+/, "")
+    .replace(/^\.\//, "")
+    .trim();
   if (!cleaned) return null;
   const segments = cleaned.split("/");
   for (const seg of segments) {
     if (!seg || seg === "." || seg === "..") return null;
   }
   return segments.join("/");
+}
+
+/**
+ * Finds paths that differ only by letter case (e.g. "Notes/Todo.md" vs "Notes/todo.md")
+ * so case-insensitive filesystems (Windows, macOS, iOS, Android) never overwrite siblings.
+ */
+export function findCaseCollisions(paths: Iterable<string>): Set<string> {
+  const byLower = new Map<string, string[]>();
+  for (const p of new Set(paths)) {
+    const key = p.toLowerCase();
+    const bucket = byLower.get(key);
+    if (bucket) {
+      bucket.push(p);
+    } else {
+      byLower.set(key, [p]);
+    }
+  }
+  const collisions = new Set<string>();
+  for (const group of byLower.values()) {
+    if (group.length > 1) {
+      for (const p of group) collisions.add(p);
+    }
+  }
+  return collisions;
 }
 
 export function parseRepoSlug(input: string): { owner: string; repo: string; normalized: string } | null {
