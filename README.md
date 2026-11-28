@@ -70,7 +70,7 @@ Vault Relay replaces the `.git` working tree with atomic REST sync directly agai
 
 ## Need Maximum Hardening? Try the Zero-Trust Edition
 
-For threat models where convenience features are unwanted attack surface, Vault Relay maintains a dedicated [**Zero-Trust Edition (`zero-trust` branch)**](https://github.com/alann5245-crypto/obsidian-vault-relay/tree/zero-trust):
+For threat models where convenience features are unwanted attack surface, Vault Relay maintains a dedicated [**Zero-Trust Edition (`zero-trust` branch)**](https://github.com/alann5245-crypto/obsidian-vault-relay/tree/zero-trust) ([**Download `vault-relay-zero-trust.zip`**](https://github.com/alann5245-crypto/obsidian-vault-relay/releases/tag/3.3.1-zero-trust)):
 
 - **Dual-Layer Outbound URL Firewall (`assertPinnedRepoUrl`):** Enforced at both the GitHub client and Obsidian's `requestUrl` transport so requests can only ever reach `https://api.github.com/repos/<owner>/<repo>`.
 - **Write-Only & Session-RAM Token Mode:** Clears pasted tokens from the DOM immediately (immune to screen-share leaks) and supports holding your fine-grained PAT purely in volatile RAM, wiped the instant Obsidian closes.
