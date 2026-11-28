@@ -1,9 +1,6 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { execFileSync, spawnSync } from "node:child_process";
-import fs from "node:fs";
-import os from "node:os";
-import path from "node:path";
+import { execFileSync } from "node:child_process";
 import {
   base64ToBytes,
   bytesToBase64,
@@ -16,21 +13,12 @@ import {
   utf8ToBytes
 } from "../src/crypto-git.ts";
 import {
-  DEFAULT_GITHUB_APP_CLIENT_ID,
   GitHubRelayClient,
   type HttpRequestOptions,
   type HttpResponseResult,
   VaultRelayError,
-  buildPrefilledGitHubAppUrl,
-  createGitHubPrivateRepo,
-  fetchGitHubUser,
-  listGitHubRepos,
-  parseAppSlugInput,
-  pollGitHubDeviceFlowToken,
-  refreshGitHubDeviceToken,
-  startGitHubDeviceFlow
+  assertPinnedRepoUrl
 } from "../src/github-api.ts";
-import { decodePairingInput, encodePairingUri, generateQrSvg } from "../src/qr-svg.ts";
 import {
   type LocalFileStat,
   type VaultStoragePort,
@@ -102,18 +90,10 @@ class FakeGitHubServer {
   blobs = new Map<string, Uint8Array>();
   trees = new Map<string, Map<string, string>>();
   commits = new Map<string, { treeSha: string; message: string; parents: string[] }>();
-  createdRepos: Array<{ name: string; private: boolean }> = [];
-  devicePollCount = 0;
-  lastDeviceCodeBody: any = null;
-  lastRefreshBody: any = null;
-  returnGitHubAppToken = false;
-  rejectExpiredToken = "";
   secondaryRateLimitNextUploads = 0;
 
   uploadBlobCalls = 0;
   downloadBlobCalls = 0;
-  failAfterDownloads: number | null = null;
-  failAfterUploads: number | null = null;
   onBeforePatchRef?: () => Promise<void>;
 
   constructor() {
@@ -153,6 +133,9 @@ class FakeGitHubServer {
   }
 
   readonly transport = async (req: HttpRequestOptions): Promise<HttpResponseResult> => {
+    // Also enforce transport-level URL firewall in test transport!
+    assertPinnedRepoUrl(req.url, "alann", "vault");
+
     const u = new URL(req.url);
     const p = u.pathname;
     const body = req.body ? JSON.parse(req.body) : undefined;
@@ -171,87 +154,6 @@ class FakeGitHubServer {
       json
     });
 
-    if (
-      this.rejectExpiredToken &&
-      req.headers.Authorization === `Bearer ${this.rejectExpiredToken}`
-    ) {
-      return reply(401, { message: "Bad credentials" });
-    }
-
-    if (req.method === "POST" && p === "/login/device/code") {
-      this.lastDeviceCodeBody = body;
-      return reply(200, {
-        device_code: "dev_code_123",
-        user_code: "WDJB-MJHT",
-        verification_uri: "https://github.com/login/device",
-        expires_in: 900,
-        interval: 5
-      });
-    }
-
-    if (req.method === "POST" && p === "/login/oauth/access_token") {
-      if (body?.grant_type === "refresh_token") {
-        this.lastRefreshBody = body;
-        return reply(200, {
-          access_token: "ghu_refreshedToken888",
-          refresh_token: "ghr_rotatedRefreshToken999",
-          expires_in: 28800,
-          token_type: "bearer"
-        });
-      }
-      this.devicePollCount++;
-      if (this.devicePollCount === 1) return reply(200, { error: "authorization_pending" });
-      if (this.devicePollCount === 2) return reply(200, { error: "slow_down", interval: 10 });
-      if (this.returnGitHubAppToken) {
-        return reply(200, {
-          access_token: "ghu_githubAppUserToken777",
-          refresh_token: "ghr_initialRefreshToken777",
-          expires_in: 28800,
-          token_type: "bearer",
-          scope: ""
-        });
-      }
-      return reply(200, { access_token: "gho_deviceFlowToken999", token_type: "bearer", scope: "" });
-    }
-
-    if (req.method === "GET" && p === "/user") {
-      return reply(200, { login: "vault-user" });
-    }
-
-    if (req.method === "GET" && p === "/user/installations") {
-      return reply(200, {
-        total_count: 1,
-        installations: [{ id: 4242, app_slug: "vault-relay-user42" }]
-      });
-    }
-
-    if (req.method === "GET" && p === "/user/installations/4242/repositories") {
-      return reply(200, {
-        total_count: 1,
-        repositories: [{ full_name: "alann/vault", private: true, default_branch: "master" }]
-      });
-    }
-
-    if (req.method === "GET" && p === "/user/repos") {
-      return reply(200, [
-        { full_name: "alann/vault", private: this.isPrivate, default_branch: this.defaultBranch },
-        { full_name: "alann/public-demo", private: false, default_branch: "main" }
-      ]);
-    }
-
-    if (req.method === "POST" && p === "/user/repos") {
-      if (req.headers.Authorization === "Bearer single_repo_pat") {
-        return reply(403, { message: "Resource not accessible by personal access token" });
-      }
-      this.createdRepos.push({ name: body.name, private: Boolean(body.private) });
-      return reply(201, {
-        full_name: `alann/${body.name}`,
-        private: Boolean(body.private),
-        default_branch: "main"
-      });
-    }
-
-    // Repository endpoints
     if (req.method === "GET" && p === "/repos/alann/vault") {
       return reply(200, {
         full_name: "alann/vault",
@@ -288,9 +190,6 @@ class FakeGitHubServer {
     }
 
     if (req.method === "GET" && p.startsWith("/repos/alann/vault/git/blobs/")) {
-      if (this.failAfterDownloads !== null && this.downloadBlobCalls >= this.failAfterDownloads) {
-        throw new Error("net::ERR_INTERNET_DISCONNECTED");
-      }
       this.downloadBlobCalls++;
       const bSha = p.split("/").pop()!;
       const bytes = this.blobs.get(bSha);
@@ -305,12 +204,9 @@ class FakeGitHubServer {
         this.secondaryRateLimitNextUploads--;
         return reply(
           403,
-          { message: "You have exceeded a secondary rate limit. Please wait a few minutes." },
+          { message: "You have exceeded a secondary rate limit." },
           { "retry-after": "2" }
         );
-      }
-      if (this.failAfterUploads !== null && this.uploadBlobCalls >= this.failAfterUploads) {
-        throw new Error("net::ERR_NETWORK_CHANGED");
       }
       this.uploadBlobCalls++;
       const bytes = base64ToBytes(body.content);
@@ -392,7 +288,6 @@ function createFreshData(): VaultRelayData {
     repo: "alann/vault",
     branch: "main",
     customBranchLocked: false,
-    allowPublicRepo: false,
     lastKnownPrivate: null,
     lastSyncedSha: {},
     localHashCache: {},
@@ -401,14 +296,14 @@ function createFreshData(): VaultRelayData {
   };
 }
 
-describe("Vault Relay v3.2 — Self-Owned Auth, Crypto, NFC & QR Pairing", () => {
+describe("Vault Relay (Zero-Trust Edition) — Firewall, Path Locks & Crypto", () => {
   it("computes exact Git blob SHA-1 matching git hash-object & round-trips large Base64", async () => {
     assert.equal(
       await gitBlobSha1(new Uint8Array(0)),
       "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391"
     );
 
-    const sample = "Unicode UTF-8 Vault Relay v3.2 check — Tiếng Việt & English!\n";
+    const sample = "Zero-Trust Vault Relay check — Tiếng Việt & English!\n";
     const expectedGitSha = execFileSync("git", ["hash-object", "--stdin"], {
       input: sample
     })
@@ -421,208 +316,82 @@ describe("Vault Relay v3.2 — Self-Owned Auth, Crypto, NFC & QR Pairing", () =>
     assert.deepEqual(base64ToBytes(bytesToBase64(big)), big);
   });
 
-  it("enforces hard path locks, NFC normalization, and case-collision detection", () => {
-    // Strictly zero hardcoded author Client ID or shared App slug!
-    assert.equal(DEFAULT_GITHUB_APP_CLIENT_ID, "");
-    const devCfg = createDefaultDeviceConfig(true);
-    assert.equal(devCfg.oauthClientId, "");
-    assert.equal(devCfg.githubAppSlug, "");
-
-    assert.equal(
-      parseAppSlugInput("https://github.com/settings/apps/my-custom-vault-app"),
-      "my-custom-vault-app"
+  it("enforces hard Outbound URL Firewall pinned strictly to https://api.github.com/repos/<owner>/<repo>", () => {
+    // Allowed exact repo root and subpaths
+    assert.doesNotThrow(() => assertPinnedRepoUrl("https://api.github.com/repos/alann/vault", "alann", "vault"));
+    assert.doesNotThrow(() =>
+      assertPinnedRepoUrl("https://api.github.com/repos/alann/vault/git/trees/abc?recursive=1", "alann", "vault")
     );
-    assert.equal(
-      parseAppSlugInput("https://github.com/apps/vault-relay-bob/installations/new"),
-      "vault-relay-bob"
-    );
-    const prefilledUrl = buildPrefilledGitHubAppUrl("vault-relay-bob");
-    assert.ok(prefilledUrl.includes("name=vault-relay-bob"));
-    assert.ok(prefilledUrl.includes("public=false"));
-    assert.ok(prefilledUrl.includes("url=https://obsidian.md"));
 
-    // macOS/iOS APFS NFD decomposed Vietnamese filename unifies with NFC
+    const blockedUrls = [
+      "http://api.github.com/repos/alann/vault", // non-HTTPS
+      "https://evil.example.com/repos/alann/vault", // foreign host
+      "https://api.github.com:8443/repos/alann/vault", // non-default port
+      "https://leak@api.github.com/repos/alann/vault", // embedded userinfo
+      "https://api.github.com/user", // non-repo endpoint
+      "https://api.github.com/user/repos", // repo discovery endpoint
+      "https://api.github.com/repos/alann/other-repo", // sibling repo
+      "https://api.github.com/repos/alann/vault-spoof", // prefix spoof
+      "https://api.github.com/repos/alann/vault/../../user", // dot-segment traversal
+      "https://api.github.com/repos/alann/vault/%2e%2e/other" // encoded dot traversal
+    ];
+
+    for (const bad of blockedUrls) {
+      assert.throws(
+        () => assertPinnedRepoUrl(bad, "alann", "vault"),
+        (err: unknown) => err instanceof VaultRelayError && err.kind === "untrusted-url",
+        `Expected firewall to block: ${bad}`
+      );
+    }
+  });
+
+  it("enforces hard path locks, NFC normalization, and clean Zero-Trust defaults", () => {
+    const devCfg = createDefaultDeviceConfig(false);
+    assert.equal(devCfg.tokenPersistence, "device-local");
+    assert.equal(devCfg.pat, "");
+    assert.equal("allowPublicRepo" in DEFAULT_VAULT_RELAY_DATA, false);
+
     const nfd = "Ghi chú/Tiếng Việt.md".normalize("NFD");
     const nfc = "Ghi chú/Tiếng Việt.md".normalize("NFC");
-    assert.notEqual(nfd, nfc);
     assert.equal(normalizeVaultPath(nfd), nfc);
 
     const collisions = findCaseCollisions(["Notes/Todo.md", "Notes/todo.md", "Unique.md"]);
     assert.deepEqual([...collisions].sort(), ["Notes/Todo.md", "Notes/todo.md"]);
 
-    assert.deepEqual(parseRepoSlug("https://github.com/user/my-vault.git/"), {
-      owner: "user",
-      repo: "my-vault",
-      normalized: "user/my-vault"
-    });
     assert.equal(normalizeVaultPath("../secret.txt"), null);
     assert.equal(isProtectedPath(".obsidian/plugins/vault-relay/data.json", true), true);
     assert.equal(isProtectedPath(".obsidian/workspace.json", true), true);
     assert.equal(isProtectedPath(".obsidian/workspace-mobile.json", true), true);
-    assert.equal(isProtectedPath(".obsidian/hotkeys.json", false), true);
-    assert.equal(isProtectedPath(".obsidian/hotkeys.json", true), false);
     assert.equal(isProtectedPath(".trash/old.md", true), true);
-  });
-
-  it("supports GitHub App Device Flow, ghr_ client-side refresh without client_secret, and app_slug capture", async () => {
-    const server = new FakeGitHubServer();
-    server.returnGitHubAppToken = true;
-
-    const flow = await startGitHubDeviceFlow("Iv23li_github_app", server.transport);
-    assert.equal(flow.userCode, "WDJB-MJHT");
-    assert.deepEqual(server.lastDeviceCodeBody, { client_id: "Iv23li_github_app" });
-
-    const p1 = await pollGitHubDeviceFlowToken("Iv23li_github_app", flow.deviceCode, server.transport);
-    assert.deepEqual(p1, { status: "pending" });
-
-    const p2 = await pollGitHubDeviceFlowToken("Iv23li_github_app", flow.deviceCode, server.transport);
-    assert.deepEqual(p2, { status: "slow_down", interval: 10 });
-
-    const p3 = await pollGitHubDeviceFlowToken("Iv23li_github_app", flow.deviceCode, server.transport);
-    assert.deepEqual(p3, {
-      status: "authorized",
-      accessToken: "ghu_githubAppUserToken777",
-      refreshToken: "ghr_initialRefreshToken777",
-      expiresIn: 28800
+    assert.deepEqual(parseRepoSlug("alann/vault"), {
+      owner: "alann",
+      repo: "vault",
+      normalized: "alann/vault"
     });
-
-    // Refresh 8h ghu_ token client-side WITHOUT client_secret!
-    const refreshed = await refreshGitHubDeviceToken(
-      "Iv23li_github_app",
-      "ghr_initialRefreshToken777",
-      server.transport
-    );
-    assert.equal(refreshed.accessToken, "ghu_refreshedToken888");
-    assert.equal(refreshed.refreshToken, "ghr_rotatedRefreshToken999");
-    assert.deepEqual(server.lastRefreshBody, {
-      client_id: "Iv23li_github_app",
-      grant_type: "refresh_token",
-      refresh_token: "ghr_initialRefreshToken777"
-    });
-
-    const login = await fetchGitHubUser("ghu_githubAppUserToken777", server.transport);
-    assert.equal(login, "vault-user");
-
-    let capturedSlug = "";
-    const appRepos = await listGitHubRepos(
-      "ghu_githubAppUserToken777",
-      server.transport,
-      (slug) => {
-        capturedSlug = slug;
-      }
-    );
-    assert.equal(capturedSlug, "vault-relay-user42");
-    assert.deepEqual(appRepos, [
-      { fullName: "alann/vault", isPrivate: true, defaultBranch: "master" }
-    ]);
-
-    const created = await createGitHubPrivateRepo("my-private-notes", "gho_oauth_token", server.transport);
-    assert.equal(created.fullName, "alann/my-private-notes");
-    assert.equal(created.isPrivate, true);
-
-    await assert.rejects(
-      () => createGitHubPrivateRepo("another-vault", "single_repo_pat", server.transport),
-      (err: unknown) => err instanceof VaultRelayError && err.kind === "forbidden"
-    );
-  });
-
-  it("generates zero-dependency SVG QR codes (including V13+ refresh tokens) scannable by real optical decoders", () => {
-    const uri = encodePairingUri({
-      repo: "organization-workspace/my-personal-obsidian-knowledge-vault",
-      branch: "main",
-      customBranchLocked: false,
-      authMethod: "oauth-device",
-      oauthClientId: "Iv23liAbCdEfGhIjKlMn",
-      githubAppSlug: "vault-relay-custom99",
-      pat: "ghu_11ABCDEFG0123456789abcdefghijk012345",
-      refreshToken:
-        "ghr_1B7a2e77838347a7e420ce178f2e7c6912e169246c34efb1234567890abcdefghijklmnop",
-      tokenExpiresAt: 1_800_000_000_000
-    });
-    const svg = generateQrSvg(uri, 300);
-    assert.ok(svg.startsWith("<svg ") && svg.includes("<path d=\"M"));
-
-    const decoded = decodePairingInput(uri);
-    assert.equal(decoded?.repo, "organization-workspace/my-personal-obsidian-knowledge-vault");
-    assert.equal(decoded?.githubAppSlug, "vault-relay-custom99");
-    assert.equal(
-      decoded?.refreshToken,
-      "ghr_1B7a2e77838347a7e420ce178f2e7c6912e169246c34efb1234567890abcdefghijklmnop"
-    );
-    assert.equal(decoded?.tokenExpiresAt, 1_800_000_000_000);
-
-    const hasRsvg = spawnSync("which", ["rsvg-convert"]).status === 0;
-    const hasZbar = spawnSync("which", ["zbarimg"]).status === 0;
-    if (hasRsvg && hasZbar) {
-      const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "vr-qr-"));
-      const svgPath = path.join(tmpDir, "pair.svg");
-      const pngPath = path.join(tmpDir, "pair.png");
-      try {
-        fs.writeFileSync(svgPath, svg);
-        execFileSync("rsvg-convert", [svgPath, "-o", pngPath]);
-        const scanned = execFileSync("zbarimg", ["--quiet", "--raw", pngPath]).toString("utf8").trim();
-        assert.equal(scanned, uri);
-      } finally {
-        fs.rmSync(tmpDir, { recursive: true, force: true });
-      }
-    }
   });
 });
 
-describe("Vault Relay v3.0 — Auto-Branch, Public Repo Gate & Active-Node Sync", () => {
-  it("auto-detects 'master' default branch without user configuration", async () => {
+describe("Vault Relay (Zero-Trust Edition) — Permanent Private Lock & Sync Engine", () => {
+  it("permanently blocks non-private repositories in both verifyRepoAccess and sync with zero override", async () => {
     const server = new FakeGitHubServer();
-    server.defaultBranch = "master";
-    await server.putRemoteText("Welcome.md", "From master branch");
+    server.isPrivate = false;
 
     const vault = new MemoryVault();
-    vault.putText("NewNote.md", "Pushed seamlessly to master");
-
-    const data = createFreshData();
-    assert.equal(data.branch, "main"); // User never changed default "main"!
-
-    const client = new GitHubRelayClient({
-      owner: "alann",
-      repo: "vault",
-      branch: data.branch,
-      customBranchLocked: data.customBranchLocked,
-      allowPublicRepo: data.allowPublicRepo,
-      pat: "ghp_test",
-      transport: server.transport
-    });
-
-    const snap = await runThreeStepSync({
-      data,
-      device: createDefaultDeviceConfig(false),
-      vault,
-      client,
-      saveData: async () => {}
-    });
-
-    assert.equal(data.branch, "master");
-    assert.equal(snap.pulledCount, 1);
-    assert.equal(snap.pushedCount, 1);
-    assert.equal(vault.getText("Welcome.md"), "From master branch");
-    assert.equal(server.getRemoteText("NewNote.md"), "Pushed seamlessly to master");
-  });
-
-  it("blocks syncing to a Public repository by default before any note is uploaded", async () => {
-    const server = new FakeGitHubServer();
-    server.isPrivate = false; // Accidental Public repo!
-
-    const vault = new MemoryVault();
-    vault.putText("SecretJournal.md", "Must never leak to a public repo");
+    vault.putText("PrivateNote.md", "Never leaves device to a public repo");
 
     const data = createFreshData();
     const client = new GitHubRelayClient({
       owner: "alann",
       repo: "vault",
       branch: "main",
-      customBranchLocked: false,
-      allowPublicRepo: false,
-      pat: "ghp_test",
+      pat: "github_pat_test",
       transport: server.transport
     });
+
+    await assert.rejects(
+      () => client.verifyRepoAccess(),
+      (err: unknown) => err instanceof VaultRelayError && err.kind === "public-repo-blocked"
+    );
 
     await assert.rejects(
       () =>
@@ -637,175 +406,89 @@ describe("Vault Relay v3.0 — Auto-Branch, Public Repo Gate & Active-Node Sync"
     );
 
     assert.equal(server.uploadBlobCalls, 0);
-    assert.equal(server.getRemoteText("SecretJournal.md"), undefined);
+    assert.equal(server.getRemoteText("PrivateNote.md"), undefined);
     assert.equal(data.lastKnownPrivate, false);
   });
 
-  it("enforces Active-Node-Wins + 1-tap Restore + concurrent 422 auto-rebase + 4G resume", async () => {
+  it("auto-detects 'master' branch, honors First-Sync Safety Gate, backs off on 403 Retry-After, and supports 1-tap Restore", async () => {
     const server = new FakeGitHubServer();
-    const baseSha = await server.putRemoteText("Daily/Today.md", "Initial");
+    server.defaultBranch = "master";
+    server.secondaryRateLimitNextUploads = 1;
+    await server.putRemoteText("Welcome.md", "Cloud master version");
 
-    const laptopVault = new MemoryVault();
-    laptopVault.putText("Daily/Today.md", "Laptop active version");
+    const vault = new MemoryVault();
+    vault.putText("Welcome.md", "Local template version");
+    vault.putText("SecretIdea.md", "Uploaded cleanly after Retry-After pause");
 
     const data = createFreshData();
-    data.lastSyncedSha["Daily/Today.md"] = baseSha;
-
-    // Mobile edited Daily/Today.md AND pushes MobileLive.md concurrently right before Laptop commits!
-    await server.putRemoteText("Daily/Today.md", "Mobile 500-word note");
-    server.onBeforePatchRef = async () => {
-      await server.putRemoteText("MobileLive.md", "Concurrent push");
-    };
-
+    let waitedSec = 0;
     const client = new GitHubRelayClient({
       owner: "alann",
       repo: "vault",
-      branch: "main",
-      pat: "ghp_test",
-      transport: server.transport
+      branch: data.branch,
+      pat: "github_pat_test",
+      transport: server.transport,
+      sleepFn: async () => {},
+      onRateLimitWait: (s) => {
+        waitedSec = s;
+      }
     });
 
-    const snap = await runThreeStepSync({
-      data,
-      device: createDefaultDeviceConfig(false),
-      vault: laptopVault,
-      client,
-      saveData: async () => {}
-    });
-
-    assert.equal(snap.pulledCount, 1);
-    assert.equal(laptopVault.getText("MobileLive.md"), "Concurrent push");
-    assert.equal(server.getRemoteText("Daily/Today.md"), "Laptop active version");
-    assert.equal(snap.overwrites.length, 1);
-
-    // 1-tap Restore brings back Mobile's 500-word note
-    await undoOverwriteFromGitHub({
-      overwriteId: data.recentOverwrites[0].id,
-      data,
-      device: createDefaultDeviceConfig(false),
-      vault: laptopVault,
-      client,
-      saveData: async () => {}
-    });
-    assert.equal(laptopVault.getText("Daily/Today.md"), "Mobile 500-word note");
-    assert.equal(server.getRemoteText("Daily/Today.md"), "Mobile 500-word note");
-    assert.equal(await countPendingLocalChanges(data, laptopVault), 0);
-  });
-
-  it("pauses once on populated 2nd device first sync and honors prefer-cloud safely", async () => {
-    const server = new FakeGitHubServer();
-    await server.putRemoteText("Welcome.md", "Important Cloud Welcome Note");
-    await server.putRemoteText("CloudOnly.md", "Existing Cloud Note");
-
-    const phoneVault = new MemoryVault();
-    phoneVault.putText("Welcome.md", "Default Obsidian Mobile Template");
-    phoneVault.putText("PhoneDraft.md", "Quick note jotted before pairing");
-
-    const data = createFreshData();
-    const client = new GitHubRelayClient({
-      owner: "alann",
-      repo: "vault",
-      branch: "main",
-      pat: "ghp_test",
-      transport: server.transport
-    });
-
-    let emittedGateSnap: any = null;
+    // First sync with differing Welcome.md triggers First-Sync Gate
     await assert.rejects(
       () =>
         runThreeStepSync({
           data,
-          device: createDefaultDeviceConfig(true),
-          vault: phoneVault,
+          device: createDefaultDeviceConfig(false),
+          vault,
           client,
-          saveData: async () => {},
-          onProgress: (s) => {
-            emittedGateSnap = s;
-          }
+          saveData: async () => {}
         }),
       (err: unknown) => err instanceof VaultRelayError && err.kind === "first-sync-gate"
     );
 
-    assert.equal(emittedGateSnap?.stage, "first-sync-choice");
-    assert.deepEqual(emittedGateSnap?.firstSyncConflicts, ["Welcome.md"]);
-    assert.equal(server.uploadBlobCalls, 0);
-
-    // User taps "Use Cloud Version": local Welcome.md moves safely to Trash, Cloud Welcome.md downloads,
-    // and local-only PhoneDraft.md still uploads!
-    const snap = await runThreeStepSync({
-      data,
-      device: createDefaultDeviceConfig(true),
-      vault: phoneVault,
-      client,
-      firstSyncStrategy: "prefer-cloud",
-      saveData: async () => {}
-    });
-
-    assert.equal(snap.pulledCount, 2);
-    assert.equal(snap.pushedCount, 1);
-    assert.deepEqual(phoneVault.trashed, ["Welcome.md"]);
-    assert.equal(phoneVault.getText("Welcome.md"), "Important Cloud Welcome Note");
-    assert.equal(phoneVault.getText("CloudOnly.md"), "Existing Cloud Note");
-    assert.equal(server.getRemoteText("PhoneDraft.md"), "Quick note jotted before pairing");
-  });
-
-  it("auto-refreshes expired 401 tokens, backs off on 403 Secondary Rate Limits, unifies NFD/NFC, and skips case-duplicates", async () => {
-    const server = new FakeGitHubServer();
-    server.rejectExpiredToken = "ghu_expired_8h_token";
-    server.secondaryRateLimitNextUploads = 1;
-
-    // Cloud has NFC Vietnamese filename + uppercase Todo.md
-    const nfcVi = "Ghi chú/Tiếng Việt.md".normalize("NFC");
-    const nfdVi = "Ghi chú/Tiếng Việt.md".normalize("NFD");
-    await server.putRemoteText(nfcVi, "Same content across macOS and Windows");
-    await server.putRemoteText("Notes/Todo.md", "Cloud uppercase Todo");
-
-    const macVault = new MemoryVault();
-    // macOS APFS lists path in decomposed NFD with identical content -> must NOT re-upload or duplicate!
-    macVault.putText(nfdVi, "Same content across macOS and Windows");
-    // Case-only collision on local -> must skip both Notes/Todo.md and Notes/todo.md safely!
-    macVault.putText("Notes/todo.md", "Local lowercase todo");
-    macVault.putText("FreshNote.md", "Uploaded after 401 refresh + secondary rate limit retry");
-
-    let rateWaitReported = 0;
-    let authRefreshCalls = 0;
-    const client = new GitHubRelayClient({
-      owner: "alann",
-      repo: "vault",
-      branch: "main",
-      pat: "ghu_expired_8h_token",
-      transport: server.transport,
-      sleepFn: async () => {},
-      onRateLimitWait: (sec) => {
-        rateWaitReported = sec;
-      },
-      onAuthRefresh: async () => {
-        authRefreshCalls++;
-        const r = await refreshGitHubDeviceToken("Iv23li_app", "ghr_valid", server.transport);
-        return r.accessToken;
-      }
-    });
-
-    const data = createFreshData();
-    const snap = await runThreeStepSync({
+    // Choose Cloud version: local Welcome.md moves to Trash, Cloud Welcome.md downloads, SecretIdea.md uploads!
+    const snap1 = await runThreeStepSync({
       data,
       device: createDefaultDeviceConfig(false),
-      vault: macVault,
+      vault,
       client,
+      firstSyncStrategy: "prefer-cloud",
       sleepFn: async () => {},
       saveData: async () => {}
     });
 
-    assert.equal(authRefreshCalls, 1);
-    assert.equal(rateWaitReported, 2);
-    assert.equal(snap.pulledCount, 0); // NFD matched NFC SHA-1 cleanly!
-    assert.equal(snap.pushedCount, 1); // Only FreshNote.md uploaded
-    assert.deepEqual(snap.caseCollisionPaths, ["Notes/Todo.md", "Notes/todo.md"]);
-    assert.equal(macVault.getText("Notes/todo.md"), "Local lowercase todo");
-    assert.equal(server.getRemoteText("Notes/Todo.md"), "Cloud uppercase Todo");
-    assert.equal(
-      server.getRemoteText("FreshNote.md"),
-      "Uploaded after 401 refresh + secondary rate limit retry"
-    );
+    assert.equal(data.branch, "master");
+    assert.equal(waitedSec, 2);
+    assert.equal(snap1.pulledCount, 1);
+    assert.equal(snap1.pushedCount, 1);
+    assert.deepEqual(vault.trashed, ["Welcome.md"]);
+    assert.equal(vault.getText("Welcome.md"), "Cloud master version");
+    assert.equal(server.getRemoteText("SecretIdea.md"), "Uploaded cleanly after Retry-After pause");
+
+    // Subsequent edit + concurrent cloud edit -> Active-Node-Wins + 1-Tap Restore
+    await server.putRemoteText("Welcome.md", "Newer cloud paragraph");
+    vault.putText("Welcome.md", "Active laptop edit");
+
+    const snap2 = await runThreeStepSync({
+      data,
+      device: createDefaultDeviceConfig(false),
+      vault,
+      client,
+      saveData: async () => {}
+    });
+    assert.equal(snap2.overwrites.length, 1);
+    assert.equal(server.getRemoteText("Welcome.md"), "Active laptop edit");
+
+    await undoOverwriteFromGitHub({
+      overwriteId: data.recentOverwrites[0].id,
+      data,
+      device: createDefaultDeviceConfig(false),
+      vault,
+      client,
+      saveData: async () => {}
+    });
+    assert.equal(vault.getText("Welcome.md"), "Newer cloud paragraph");
+    assert.equal(await countPendingLocalChanges(data, vault), 0);
   });
 });

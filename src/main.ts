@@ -1,24 +1,14 @@
 import { Notice, Platform, Plugin, TFile, normalizePath, requestUrl } from "obsidian";
 import { normalizeVaultPath, parseRepoSlug } from "./crypto-git.ts";
 import {
-  DEFAULT_GITHUB_APP_CLIENT_ID,
-  type DeviceFlowPollResult,
-  type DeviceFlowStart,
   GitHubRelayClient,
   type HttpRequestOptions,
   type HttpResponseResult,
+  type HttpTransport,
   type RepoAccessReport,
-  type UserRepoSummary,
   VaultRelayError,
-  fetchGitHubUser,
-  listGitHubRepos,
-  parseAppSlugInput,
-  pollGitHubDeviceFlowToken,
-  refreshGitHubDeviceToken,
-  startGitHubDeviceFlow
+  assertPinnedRepoUrl
 } from "./github-api.ts";
-import { PairDeviceModal, type PairModalHost } from "./pair-modal.ts";
-import { type PairingPayload, decodePairingInput } from "./qr-svg.ts";
 import { VaultRelaySettingTab } from "./settings.ts";
 import {
   type LocalFileStat,
@@ -34,50 +24,59 @@ import {
   type FirstSyncStrategy,
   type OverwriteRecord,
   type SyncSnapshot,
+  type TokenPersistence,
   type VaultRelayData,
   createDefaultDeviceConfig,
   createIdleSnapshot
 } from "./types.ts";
 
-const DEVICE_STORAGE_KEY = "vault-relay:device-config-v1";
+const DEVICE_STORAGE_KEY = "vault-relay:zero-trust-device-v1";
 const FOCUS_RESUME_COOLDOWN_MS = 45_000;
 
 function toExactArrayBuffer(bytes: Uint8Array): ArrayBuffer {
   return bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
 }
 
-async function obsidianHttpTransport(req: HttpRequestOptions): Promise<HttpResponseResult> {
-  const res = await requestUrl({
-    url: req.url,
-    method: req.method,
-    headers: req.headers,
-    body: req.body,
-    throw: false
-  });
+/**
+ * Transport-level Zero-Trust Firewall: verifies the exact target repo prefix
+ * right before Obsidian's requestUrl dispatches the network call.
+ */
+function createPinnedObsidianTransport(owner: string, repo: string): HttpTransport {
+  return async (req: HttpRequestOptions): Promise<HttpResponseResult> => {
+    assertPinnedRepoUrl(req.url, owner, repo);
 
-  let parsedJson: any = null;
-  if (res.text && res.text.trim().length > 0) {
-    try {
-      parsedJson = JSON.parse(res.text);
-    } catch {
-      parsedJson = null;
+    const res = await requestUrl({
+      url: req.url,
+      method: req.method,
+      headers: req.headers,
+      body: req.body,
+      throw: false
+    });
+
+    let parsedJson: any = null;
+    if (res.text && res.text.trim().length > 0) {
+      try {
+        parsedJson = JSON.parse(res.text);
+      } catch {
+        parsedJson = null;
+      }
     }
-  }
 
-  return {
-    status: res.status,
-    headers: res.headers || {},
-    text: res.text || "",
-    json: parsedJson
+    return {
+      status: res.status,
+      headers: res.headers || {},
+      text: res.text || "",
+      json: parsedJson
+    };
   };
 }
 
-export default class VaultRelayPlugin
-  extends Plugin
-  implements SyncPulseModalHost, PairModalHost
-{
+export default class VaultRelayPlugin extends Plugin implements SyncPulseModalHost {
   dataState: VaultRelayData = { ...DEFAULT_VAULT_RELAY_DATA };
   deviceConfig: DeviceLocalConfig = createDefaultDeviceConfig(Platform.isMobile);
+
+  // Ephemeral RAM-only secret slot (wiped on plugin unload / app exit)
+  private sessionPat = "";
 
   private snapshot: SyncSnapshot = createIdleSnapshot();
   private modalListeners = new Set<() => void>();
@@ -95,7 +94,7 @@ export default class VaultRelayPlugin
   async onload(): Promise<void> {
     await this.loadAllConfigs();
 
-    this.ribbonIconEl = this.addRibbonIcon("refresh-cw", "Vault Relay: Sync", () => {
+    this.ribbonIconEl = this.addRibbonIcon("shield-check", "Vault Relay (Zero-Trust): Sync", () => {
       this.openSyncPulseModal(true);
     });
 
@@ -107,7 +106,7 @@ export default class VaultRelayPlugin
         attr: {
           role: "button",
           tabindex: "0",
-          "aria-label": "Vault Relay"
+          "aria-label": "Vault Relay Zero-Trust"
         }
       });
       this.statusDotEl = pill.createSpan({ cls: "vr-dot" });
@@ -136,19 +135,12 @@ export default class VaultRelayPlugin
     });
 
     this.addCommand({
-      id: "pair-device",
-      name: "Pair another device (QR / Code)",
-      callback: () => this.openPairModal()
-    });
-
-    this.registerObsidianProtocolHandler("vault-relay-pair", async (params) => {
-      if (!params.d) return;
-      const decoded = decodePairingInput(String(params.d));
-      if (!decoded) {
-        new Notice("Vault Relay: Invalid pairing QR link.");
-        return;
+      id: "wipe-token",
+      name: "Emergency wipe token from memory & device",
+      callback: () => {
+        this.wipeToken();
+        new Notice("Vault Relay: Token wiped.");
       }
-      await this.applyPairingPayload(decoded);
     });
 
     this.addSettingTab(new VaultRelaySettingTab(this.app, this));
@@ -184,6 +176,7 @@ export default class VaultRelayPlugin
   }
 
   onunload(): void {
+    this.sessionPat = "";
     this.clearTimers();
     this.modalListeners.clear();
   }
@@ -256,10 +249,12 @@ export default class VaultRelayPlugin
       recentOverwrites: Array.isArray(raw?.recentOverwrites) ? [...raw.recentOverwrites] : []
     };
 
+    // Scrub any legacy fields from data.json
     const legacyRecord = this.dataState as unknown as Record<string, unknown>;
-    if ("pat" in legacyRecord || "activeConflicts" in legacyRecord) {
+    if ("pat" in legacyRecord || "activeConflicts" in legacyRecord || "allowPublicRepo" in legacyRecord) {
       delete legacyRecord.pat;
       delete legacyRecord.activeConflicts;
+      delete legacyRecord.allowPublicRepo;
       await this.persistVaultData();
     }
 
@@ -269,6 +264,9 @@ export default class VaultRelayPlugin
       ...defaults,
       ...(savedDevice || {})
     };
+    if (this.deviceConfig.tokenPersistence === "session-ram") {
+      this.deviceConfig.pat = "";
+    }
   }
 
   async persistVaultData(): Promise<void> {
@@ -276,7 +274,68 @@ export default class VaultRelayPlugin
   }
 
   saveDeviceConfig(): void {
-    this.app.saveLocalStorage(DEVICE_STORAGE_KEY, this.deviceConfig);
+    const diskPayload: DeviceLocalConfig = {
+      ...this.deviceConfig,
+      pat: this.deviceConfig.tokenPersistence === "session-ram" ? "" : this.deviceConfig.pat
+    };
+    this.app.saveLocalStorage(DEVICE_STORAGE_KEY, diskPayload);
+  }
+
+  // ─── Write-Only Token & Persistence Controls ───
+
+  private getActivePat(): string {
+    return this.deviceConfig.tokenPersistence === "session-ram"
+      ? this.sessionPat.trim()
+      : this.deviceConfig.pat.trim();
+  }
+
+  armToken(rawPat: string): void {
+    const clean = rawPat.trim();
+    if (this.deviceConfig.tokenPersistence === "session-ram") {
+      this.sessionPat = clean;
+      this.deviceConfig.pat = "";
+    } else {
+      this.deviceConfig.pat = clean;
+      this.sessionPat = "";
+    }
+    this.saveDeviceConfig();
+    this.refreshStatusPill();
+    this.notifyModalListeners();
+  }
+
+  wipeToken(): void {
+    this.sessionPat = "";
+    this.deviceConfig.pat = "";
+    this.saveDeviceConfig();
+    this.refreshStatusPill();
+    this.notifyModalListeners();
+  }
+
+  setTokenPersistence(mode: TokenPersistence): void {
+    const currentPat = this.getActivePat();
+    this.deviceConfig.tokenPersistence = mode;
+    if (mode === "session-ram") {
+      this.sessionPat = currentPat;
+      this.deviceConfig.pat = "";
+    } else {
+      this.deviceConfig.pat = currentPat;
+      this.sessionPat = "";
+    }
+    this.saveDeviceConfig();
+    this.refreshStatusPill();
+    this.notifyModalListeners();
+  }
+
+  async configureManualCredentials(
+    repoSlug: string,
+    newPat: string | null,
+    persistence: TokenPersistence
+  ): Promise<void> {
+    this.setTokenPersistence(persistence);
+    if (newPat !== null) {
+      this.armToken(newPat);
+    }
+    await this.selectRepository(repoSlug);
   }
 
   async resetSyncBaselineCache(): Promise<void> {
@@ -289,130 +348,7 @@ export default class VaultRelayPlugin
     new Notice("Sync index rebuilt.");
   }
 
-  // ─── GitHub App Device Flow & Repo Selection ───
-
-  hasEffectiveClientId(): boolean {
-    return Boolean((this.deviceConfig.oauthClientId || DEFAULT_GITHUB_APP_CLIENT_ID).trim());
-  }
-
-  saveClientIdFromOnboarding(clientId: string, appSlug?: string): void {
-    this.deviceConfig.oauthClientId = clientId.trim();
-    const cleanedSlug = parseAppSlugInput(appSlug || "");
-    if (cleanedSlug) {
-      this.deviceConfig.githubAppSlug = cleanedSlug;
-    }
-    this.saveDeviceConfig();
-  }
-
-  async saveManualTokenFromOnboarding(pat: string): Promise<void> {
-    const clean = pat.trim();
-    this.deviceConfig.authMethod = "manual-pat";
-    this.deviceConfig.pat = clean;
-    this.deviceConfig.refreshToken = "";
-    this.deviceConfig.tokenExpiresAt = null;
-    try {
-      this.deviceConfig.githubUserLogin = await fetchGitHubUser(clean, obsidianHttpTransport);
-    } catch {
-      this.deviceConfig.githubUserLogin = "";
-    }
-    this.saveDeviceConfig();
-    this.refreshStatusPill();
-    this.notifyModalListeners();
-  }
-
-  private async ensureFreshAccessToken(force = false): Promise<string | null> {
-    const { oauthClientId, refreshToken, tokenExpiresAt } = this.deviceConfig;
-    const effectiveId = (oauthClientId || DEFAULT_GITHUB_APP_CLIENT_ID).trim();
-    if (!effectiveId || !refreshToken.trim()) {
-      return null;
-    }
-    const expiringSoon =
-      typeof tokenExpiresAt === "number" && Date.now() + 5 * 60_000 >= tokenExpiresAt;
-    if (!force && !expiringSoon) {
-      return this.deviceConfig.pat;
-    }
-
-    const refreshed = await refreshGitHubDeviceToken(
-      effectiveId,
-      refreshToken,
-      obsidianHttpTransport
-    );
-    this.deviceConfig.pat = refreshed.accessToken;
-    this.deviceConfig.refreshToken = refreshed.refreshToken;
-    this.deviceConfig.tokenExpiresAt =
-      refreshed.expiresIn !== null ? Date.now() + refreshed.expiresIn * 1000 : null;
-    this.saveDeviceConfig();
-    return refreshed.accessToken;
-  }
-
-  async beginDeviceFlow(): Promise<DeviceFlowStart> {
-    return startGitHubDeviceFlow(this.deviceConfig.oauthClientId, obsidianHttpTransport);
-  }
-
-  async pollDeviceFlowStep(deviceCode: string): Promise<DeviceFlowPollResult> {
-    const res = await pollGitHubDeviceFlowToken(
-      this.deviceConfig.oauthClientId,
-      deviceCode,
-      obsidianHttpTransport
-    );
-    if (res.status === "authorized") {
-      this.deviceConfig.authMethod = "oauth-device";
-      this.deviceConfig.pat = res.accessToken;
-      this.deviceConfig.refreshToken = res.refreshToken || "";
-      this.deviceConfig.tokenExpiresAt =
-        typeof res.expiresIn === "number" ? Date.now() + res.expiresIn * 1000 : null;
-      try {
-        this.deviceConfig.githubUserLogin = await fetchGitHubUser(
-          res.accessToken,
-          obsidianHttpTransport
-        );
-      } catch {
-        this.deviceConfig.githubUserLogin = "GitHub";
-      }
-      this.saveDeviceConfig();
-      this.refreshStatusPill();
-      this.notifyModalListeners();
-    }
-    return res;
-  }
-
-  async fetchAccessibleRepos(): Promise<UserRepoSummary[]> {
-    try {
-      await this.ensureFreshAccessToken(false);
-    } catch {
-      // Fallback to live request error handling below
-    }
-
-    const captureSlug = (slug: string) => {
-      const cleaned = parseAppSlugInput(slug);
-      if (cleaned && this.deviceConfig.githubAppSlug !== cleaned) {
-        this.deviceConfig.githubAppSlug = cleaned;
-        this.saveDeviceConfig();
-      }
-    };
-
-    try {
-      return await listGitHubRepos(this.deviceConfig.pat, obsidianHttpTransport, captureSlug);
-    } catch (err) {
-      if (
-        err instanceof VaultRelayError &&
-        err.status === 401 &&
-        this.deviceConfig.refreshToken.trim()
-      ) {
-        const nextToken = await this.ensureFreshAccessToken(true);
-        if (nextToken) {
-          return listGitHubRepos(nextToken, obsidianHttpTransport, captureSlug);
-        }
-      }
-      throw err;
-    }
-  }
-
-  async selectRepository(
-    nextRepo: string,
-    knownDefaultBranch?: string,
-    knownPrivate?: boolean
-  ): Promise<void> {
+  async selectRepository(nextRepo: string): Promise<void> {
     if (this.dataState.repo && nextRepo && nextRepo !== this.dataState.repo) {
       this.dataState.lastSyncedSha = {};
       this.dataState.uploadedBlobCache = {};
@@ -420,80 +356,9 @@ export default class VaultRelayPlugin
       this.dataState.lastKnownPrivate = null;
     }
     this.dataState.repo = nextRepo;
-    if (knownDefaultBranch && !this.dataState.customBranchLocked) {
-      this.dataState.branch = knownDefaultBranch;
-    }
-    if (knownPrivate !== undefined) {
-      this.dataState.lastKnownPrivate = knownPrivate;
-    }
     await this.persistVaultData();
     this.refreshStatusPill();
     this.notifyModalListeners();
-  }
-
-  // ─── PairModalHost ───
-
-  openPairModal(mode?: "send" | "receive"): void {
-    new PairDeviceModal(this.app, this, mode).open();
-  }
-
-  openPairReceiveModal(): void {
-    this.openPairModal("receive");
-  }
-
-  canExportPairing(): boolean {
-    return this.isConfigured();
-  }
-
-  buildPairingPayload(): PairingPayload {
-    return {
-      repo: this.dataState.repo,
-      branch: this.dataState.branch,
-      customBranchLocked: this.dataState.customBranchLocked,
-      authMethod: this.deviceConfig.authMethod,
-      oauthClientId: this.deviceConfig.oauthClientId || DEFAULT_GITHUB_APP_CLIENT_ID,
-      githubAppSlug: this.deviceConfig.githubAppSlug,
-      pat: this.deviceConfig.pat,
-      refreshToken: this.deviceConfig.refreshToken || undefined,
-      tokenExpiresAt: this.deviceConfig.tokenExpiresAt
-    };
-  }
-
-  async applyPairingPayload(payload: PairingPayload): Promise<void> {
-    const parsedSlug = parseRepoSlug(payload.repo);
-    if (!parsedSlug) {
-      throw new VaultRelayError("not-found", "Pairing code contains an invalid repository name.");
-    }
-    if (this.dataState.repo && this.dataState.repo !== parsedSlug.normalized) {
-      this.dataState.lastSyncedSha = {};
-      this.dataState.uploadedBlobCache = {};
-      this.dataState.recentOverwrites = [];
-      this.dataState.lastKnownPrivate = null;
-    }
-    this.dataState.repo = parsedSlug.normalized;
-    this.dataState.branch = payload.branch || "main";
-    this.dataState.customBranchLocked = payload.customBranchLocked;
-    await this.persistVaultData();
-
-    this.deviceConfig.authMethod = payload.authMethod;
-    if (payload.oauthClientId) {
-      this.deviceConfig.oauthClientId = payload.oauthClientId;
-    }
-    if (payload.githubAppSlug) {
-      this.deviceConfig.githubAppSlug = parseAppSlugInput(payload.githubAppSlug);
-    }
-    this.deviceConfig.pat = payload.pat;
-    this.deviceConfig.refreshToken = payload.refreshToken || "";
-    this.deviceConfig.tokenExpiresAt = payload.tokenExpiresAt ?? null;
-    this.saveDeviceConfig();
-
-    try {
-      const report = await this.verifyConnection();
-      new Notice(`Vault Relay: Paired with '${report.fullName}' (${this.dataState.branch}).`);
-    } catch {
-      new Notice(`Vault Relay: Paired credentials saved for '${this.dataState.repo}'.`);
-    }
-    this.refreshStatusPill();
   }
 
   // ─── SyncPulseModalHost ───
@@ -511,7 +376,7 @@ export default class VaultRelayPlugin
   }
 
   isPublicRepoBlocked(): boolean {
-    return this.dataState.lastKnownPrivate === false && !this.dataState.allowPublicRepo;
+    return this.dataState.lastKnownPrivate === false;
   }
 
   getDeviceConfig(): DeviceLocalConfig {
@@ -527,7 +392,7 @@ export default class VaultRelayPlugin
   }
 
   hasToken(): boolean {
-    return this.deviceConfig.pat.trim().length > 0;
+    return this.getActivePat().length > 0;
   }
 
   isConfigured(): boolean {
@@ -595,62 +460,43 @@ export default class VaultRelayPlugin
     this.notifyModalListeners();
   }
 
-  openCommitOnGitHub(commitSha: string): void {
-    try {
-      const url = this.buildGitHubClient().buildCommitUrl(commitSha);
-      window.open(url, "_blank");
-    } catch {
-      // Ignore if unconfigured
-    }
-  }
-
   private buildGitHubClient(): GitHubRelayClient {
     const parsed = parseRepoSlug(this.dataState.repo);
     if (!parsed) {
-      throw new VaultRelayError("not-found", "Choose a repository first");
+      throw new VaultRelayError("not-found", "Enter a private owner/repo target first");
     }
-    if (!this.hasToken()) {
-      throw new VaultRelayError("auth", "Sign in with GitHub first");
+    const activePat = this.getActivePat();
+    if (!activePat) {
+      throw new VaultRelayError("auth", "Arm your Single-Repo Token first");
     }
     return new GitHubRelayClient({
       owner: parsed.owner,
       repo: parsed.repo,
       branch: this.dataState.branch || "main",
       customBranchLocked: this.dataState.customBranchLocked,
-      allowPublicRepo: this.dataState.allowPublicRepo,
-      pat: this.deviceConfig.pat,
-      transport: obsidianHttpTransport,
-      onAuthRefresh: async () => {
-        try {
-          return await this.ensureFreshAccessToken(true);
-        } catch {
-          return null;
-        }
-      }
+      pat: activePat,
+      transport: createPinnedObsidianTransport(parsed.owner, parsed.repo)
     });
   }
 
   async verifyConnection(): Promise<RepoAccessReport> {
     try {
-      await this.ensureFreshAccessToken(false);
-    } catch {
-      // Handled on request
+      const report = await this.buildGitHubClient().verifyRepoAccess();
+      this.dataState.lastKnownPrivate = true;
+      if (!this.dataState.customBranchLocked && report.defaultBranch) {
+        this.dataState.branch = report.defaultBranch;
+      }
+      await this.persistVaultData();
+      this.refreshStatusPill();
+      return report;
+    } catch (err) {
+      if (err instanceof VaultRelayError && err.kind === "public-repo-blocked") {
+        this.dataState.lastKnownPrivate = false;
+        await this.persistVaultData();
+        this.refreshStatusPill();
+      }
+      throw err;
     }
-    const report = await this.buildGitHubClient().verifyRepoAccess();
-    this.dataState.lastKnownPrivate = report.isPrivate;
-    if (!this.dataState.customBranchLocked && report.defaultBranch) {
-      this.dataState.branch = report.defaultBranch;
-    }
-    await this.persistVaultData();
-    this.refreshStatusPill();
-
-    if (!report.isPrivate && !this.dataState.allowPublicRepo) {
-      throw new VaultRelayError(
-        "public-repo-blocked",
-        `'${report.fullName}' is a Public repository — blocked to protect your private notes.`
-      );
-    }
-    return report;
   }
 
   async executeSync(opts: {
@@ -668,12 +514,6 @@ export default class VaultRelayPlugin
     if (this.autoPushTimer !== null) {
       clearTimeout(this.autoPushTimer);
       this.autoPushTimer = null;
-    }
-
-    try {
-      await this.ensureFreshAccessToken(false);
-    } catch {
-      // Handled reactively during client request if needed
     }
 
     const client = this.buildGitHubClient();
@@ -747,9 +587,9 @@ export default class VaultRelayPlugin
 
     if (this.ribbonIconEl) {
       const tip = !this.isConfigured()
-        ? "Vault Relay: Click to Sign in & Set up"
+        ? "Vault Relay (Zero-Trust): Arm repository & token"
         : pubBlocked
-          ? "Vault Relay: Public repo blocked"
+          ? "Vault Relay: Non-private repo blocked"
           : this.snapshot.running
             ? "Vault Relay: Syncing..."
             : this.pendingLocalChanges > 0
@@ -763,7 +603,7 @@ export default class VaultRelayPlugin
     this.statusDotEl.className = "vr-dot";
     if (!this.isConfigured()) {
       this.statusDotEl.addClass("is-dirty");
-      this.statusTextEl.setText("Vault Relay • Sign in");
+      this.statusTextEl.setText("Vault Relay • Unarmed");
       return;
     }
 

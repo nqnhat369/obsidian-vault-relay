@@ -1,6 +1,6 @@
 export type TriggerMode = "manual" | "smart-auto";
 
-export type AuthMethod = "oauth-device" | "manual-pat";
+export type TokenPersistence = "device-local" | "session-ram";
 
 export type SyncStage =
   | "idle"
@@ -56,13 +56,13 @@ export interface LocalHashCacheEntry {
 
 /**
  * Stored in plugin data.json (Vault-scoped).
- * Contains ZERO secrets — credentials and trigger preferences live strictly in device-local storage.
+ * Contains ZERO secrets — tokens never touch Vault files.
+ * Public repository sync is permanently forbidden in Zero-Trust Edition.
  */
 export interface VaultRelayData {
   repo: string;
   branch: string;
   customBranchLocked: boolean;
-  allowPublicRepo: boolean;
   lastKnownPrivate: boolean | null;
   syncObsidianConfig: boolean;
   maxFileSizeMB: number;
@@ -76,17 +76,11 @@ export interface VaultRelayData {
 }
 
 /**
- * Stored strictly in Obsidian's device-local storage (app.saveLocalStorage).
- * Never written to disk inside the Vault.
+ * Stored strictly in Obsidian's device-local storage (or never persisted when tokenPersistence === "session-ram").
  */
 export interface DeviceLocalConfig {
-  authMethod: AuthMethod;
-  oauthClientId: string;
-  githubAppSlug: string;
-  githubUserLogin: string;
+  tokenPersistence: TokenPersistence;
   pat: string;
-  refreshToken: string;
-  tokenExpiresAt: number | null;
   deviceLabel: string;
   triggerMode: TriggerMode;
   autoPullOnOpen: boolean;
@@ -97,7 +91,6 @@ export const DEFAULT_VAULT_RELAY_DATA: VaultRelayData = {
   repo: "",
   branch: "main",
   customBranchLocked: false,
-  allowPublicRepo: false,
   lastKnownPrivate: null,
   syncObsidianConfig: false,
   maxFileSizeMB: 15,
@@ -112,13 +105,8 @@ export const DEFAULT_VAULT_RELAY_DATA: VaultRelayData = {
 
 export function createDefaultDeviceConfig(isMobile: boolean): DeviceLocalConfig {
   return {
-    authMethod: "oauth-device",
-    oauthClientId: "",
-    githubAppSlug: "",
-    githubUserLogin: "",
+    tokenPersistence: "device-local",
     pat: "",
-    refreshToken: "",
-    tokenExpiresAt: null,
     deviceLabel: isMobile ? "Mobile" : "Laptop",
     triggerMode: "manual",
     autoPullOnOpen: true,

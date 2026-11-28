@@ -1,57 +1,39 @@
-# Vault Relay
+# Vault Relay — Zero-Trust Edition (`zero-trust` branch)
 
-> **⚠️ IMPORTANT DISCLAIMER — USE AT YOUR OWN RISK:**
-> Vault Relay is an independent open-source project provided **"AS IS" without warranty of any kind** under the [MIT License](LICENSE) (see full [DISCLAIMER.md](DISCLAIMER.md)). All synchronization runs **100% locally** between your device and GitHub — there are **zero backend servers and zero shared/author-owned OAuth Apps**. **Always keep independent backups of your Vault.** The author assumes **zero responsibility or liability** for any data loss, accidental overwrites, public repository exposure, or credential misuse.
-
-Zero-`.git`, zero-dependency Obsidian ↔ Private GitHub sync plugin built for **Android/iOS mobile (`isDesktopOnly: false`)** and **offline/hotspot laptops**.
-
-![Vault Relay UI Preview](assets/preview.png)
+> **🔒 HARDENED PERSONAL EDITION (`zero-trust`):**
+> Stripped down to the smallest, strictest security boundary possible. All OAuth/Device Flow endpoints, repo-listing APIs, `obsidian://` protocol handlers, QR token exports, external browser calls (`window.open`), and public-repository overrides have been **physically removed from source**.
 
 ---
 
-## Key Capabilities (v3.2.0)
+## Zero-Trust Security Architecture
 
-- **100% Self-Owned Auth (Zero Third-Party OAuth Risk):** Connect right from the Sync window via a pre-filled, private-to-your-account **GitHub App Device Flow** (`Contents: Read and write` on **only 1 selected repository**, with automatic client-side `ghr_` token refresh) — **or** paste a **Single-Repo Fine-grained Token** directly. No shared third-party OAuth App ever touches your account.
-- **One-Time First-Sync Safety Check:** When connecting a populated 2nd device to an existing cloud repository with differing notes, Vault Relay pauses once to let you choose **Use Cloud Version** (moving local drafts safely to Obsidian Trash) vs **Push This Device**.
-- **Zero-Touch Branch Detection (`main` / `master`):** Automatically detects and tracks your repository's default branch without manual setup.
-- **Public Repository Safety Lock:** Automatically blocks syncing if the target repository is **Public**, preventing accidental publication of private notes.
-- **QR & Link Device Pairing:** Pair your phone in seconds via an auto-expiring 60-second zero-dependency SVG QR code (`obsidian://vault-relay-pair`, carrying refresh credentials when applicable) or copy-paste code — no WebView camera permissions required.
-- **Cross-OS Safety & Rate-Limit Resilience:**
-  - Normalizes paths to Unicode `NFC` (macOS/iOS ↔ Windows/Android/Linux) and skips case-only duplicate filenames (`Note.md` vs `note.md`) instead of overwriting siblings.
-  - Paces large initial Vault uploads and automatically honors GitHub `Retry-After` secondary rate limits.
-- **Active-Node Priority + 1-Tap Cloud Restore:**
-  - Untouched updates from other devices download automatically (`↓`); files touched on the syncing device win cleanly (`↑`) with **zero `(conflict-...)` clutter**.
-  - Whenever a newer cloud note is replaced, the window stays open with a 1-tap **Restore** button backed by GitHub's blob history.
-
----
-
-## Limitations & Intended Scope
-
-Vault Relay is intentionally minimal. Before installing, confirm it fits your workflow:
-
-- **Markdown & text-first vaults (`< 10,000` files):** Designed for notes, Canvas, Excalidraw, PDFs, and lightweight attachments — **not** raw video libraries, multi-GB datasets, or `> 50 MB` binary archives (default skip threshold: `15 MB`, adjustable up to `50 MB` for mobile WebView memory safety).
-- **Active-Node Priority (not line-by-line Git merge):** If two devices edit the exact same note offline before syncing, the syncing device's file wins cleanly and offers a 1-tap **Restore** button for the previous cloud version rather than generating merge-conflict markers.
-- **Case-insensitive OS protection:** Two files in the same folder differing only by letter case (`Todo.md` and `todo.md`) are skipped until one copy is renamed so Windows, macOS, iOS, and Android never overwrite each other.
-- **Open-source maintenance boundary:** Provided free under the MIT License; bug reports are welcome for core sync/security issues, while heavy Git/LFS/multi-branch features remain out of scope.
+1. **Dual-Layer Outbound URL Firewall (`assertPinnedRepoUrl`):**
+   - Enforced at both the GitHub client layer and the low-level Obsidian `requestUrl` transport.
+   - Physically blocks any HTTP request unless its URL is strictly `https://api.github.com/repos/<owner>/<repo>` (or a clean subpath without `..` / encoded traversal, custom ports, or URL credentials). Your token can never be sent to `/user`, `/user/repos`, another repository, or any other domain.
+2. **Write-Only & Session-RAM Token Armor:**
+   - **Write-only input:** Once pasted and armed, the token is immediately cleared from the DOM input and can **never** be revealed back on screen (zero "show password" eye icon — immune to screen-sharing or shoulder-surfing leaks).
+   - **Two storage modes:**
+     - **Device-local storage:** Kept in Obsidian's isolated device storage (never written inside Vault files or `data.json`).
+     - **Session RAM only:** Held purely in volatile memory (`sessionPat`) and wiped automatically the instant Obsidian closes (plus an `Emergency wipe token` command in the Command Palette).
+3. **Permanent Private-Repo-Only Lock:**
+   - Syncing to any repository where `private !== true` is **permanently blocked** in code with zero override toggle.
+4. **Zero Inbound Deep-Link Surface:**
+   - `qr-svg.ts`, `pair-modal.ts`, and `registerObsidianProtocolHandler("vault-relay-pair")` are completely deleted so external web pages or apps cannot invoke `obsidian://` pairing links.
+5. **Cross-OS & Sync Safety Preserved:**
+   - Keeps exact Git SHA-1 hashing, One-Time First-Sync Safety Check (`Use Cloud Version` vs `Push This Device`), Active-Node Priority + 1-Tap Cloud Restore, Unicode `NFC` normalization, case-collision protection, and Secondary Rate Limit `Retry-After` backoff.
 
 ---
 
-## Quick Setup (30s)
+## Manual Setup (Fine-Grained Single-Repo PAT)
 
-1. Click the **Vault Relay** ribbon icon in Obsidian.
-2. Create your 1-click pre-filled personal GitHub App (or click **Paste Single-Repo Token →**), authorize, and pick your **1 Private Vault repository**.
-3. On your 2nd device (Android/iOS), open `Settings → Vault Relay → Pair Mobile (QR)` on your laptop and scan the 60s QR code.
-
----
-
-## Installation
-
-1. **Via BRAT (Mobile & Desktop):** Add beta plugin `alann5245-crypto/obsidian-vault-relay` and enable **Vault Relay**.
-2. **Manual:** Copy `main.js`, `manifest.json`, and `styles.css` from the latest [GitHub Release](https://github.com/alann5245-crypto/obsidian-vault-relay/releases) into `<Vault>/.obsidian/plugins/vault-relay/`.
+1. On GitHub, go to **Settings → Developer settings → Personal access tokens → Fine-grained tokens → Generate new token**.
+2. Under **Repository access**, select **Only select repositories** and pick **only your 1 Private Vault repository**.
+3. Under **Repository permissions**, set **Contents** to **Read and write** (leave every other permission at *No access*).
+4. In Obsidian, open **Vault Relay**, enter `owner/your-private-vault`, choose **Device-local** or **Session RAM only**, paste your `github_pat_...` token, and click **Arm & Sync**.
 
 ---
 
-## Development
+## Build & Verify
 
 ```bash
 npm install
@@ -59,6 +41,6 @@ npm test
 npm run build
 ```
 
-## License & Liability
+## License & Disclaimer
 
-Released under the [MIT License](LICENSE) and subject to [DISCLAIMER.md](DISCLAIMER.md). By using this software, you accept full responsibility for your data, backups, repository privacy settings, and GitHub credentials.
+Provided **"AS IS" without warranty of any kind** under the [MIT License](LICENSE) and [DISCLAIMER.md](DISCLAIMER.md). Always maintain independent backups of your Vault.
