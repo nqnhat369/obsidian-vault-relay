@@ -1,0 +1,226 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Obsidian Sync Alternatives Compared (2026): Git &amp; Mobile</title>
+  <meta name="description" content="Honest 2026 comparison of Vault Relay, Official Obsidian Sync, Obsidian Git, and Remotely Save across Android/iOS reliability, cost, and conflict handling.">
+  <link rel="canonical" href="https://alann5245-crypto.github.io/obsidian-vault-relay/compare.html">
+  <link rel="icon" type="image/svg+xml" href="./assets/favicon.svg">
+
+  <meta property="og:type" content="article">
+  <meta property="og:title" content="Obsidian Sync Alternatives Compared (2026): Mobile, Private GitHub & S3">
+  <meta property="og:description" content="Side-by-side breakdown of Vault Relay, Official Obsidian Sync, Obsidian Git, and Remotely Save verified in November 2026.">
+  <meta property="og:url" content="https://alann5245-crypto.github.io/obsidian-vault-relay/compare.html">
+  <meta property="og:image" content="https://alann5245-crypto.github.io/obsidian-vault-relay/assets/og-banner.png">
+
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="Obsidian Sync Alternatives Compared (2026): Mobile, Private GitHub & S3">
+  <meta name="twitter:description" content="Side-by-side breakdown of Vault Relay, Official Obsidian Sync, Obsidian Git, and Remotely Save verified in November 2026.">
+  <meta name="twitter:image" content="https://alann5245-crypto.github.io/obsidian-vault-relay/assets/og-banner.png">
+
+  <link rel="stylesheet" href="./styles.css">
+
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@graph": [
+      {
+        "@type": "BreadcrumbList",
+        "itemListElement": [
+          {
+            "@type": "ListItem",
+            "position": 1,
+            "name": "Vault Relay",
+            "item": "https://alann5245-crypto.github.io/obsidian-vault-relay/"
+          },
+          {
+            "@type": "ListItem",
+            "position": 2,
+            "name": "2026 Obsidian Sync Comparison",
+            "item": "https://alann5245-crypto.github.io/obsidian-vault-relay/compare.html"
+          }
+        ]
+      },
+      {
+        "@type": "Article",
+        "headline": "Obsidian Sync Alternatives Compared (2026): Vault Relay vs. Obsidian Sync vs. Obsidian Git vs. Remotely Save",
+        "datePublished": "2026-11-28",
+        "dateModified": "2026-11-28",
+        "image": "https://alann5245-crypto.github.io/obsidian-vault-relay/assets/og-banner.png",
+        "author": {
+          "@type": "Person",
+          "name": "alann5245-crypto",
+          "url": "https://github.com/alann5245-crypto"
+        }
+      }
+    ]
+  }
+  </script>
+</head>
+<body>
+  <header class="site-header">
+    <div class="container nav-inner">
+      <a class="brand-link" href="./" id="cmp-nav-brand">
+        <span class="brand-mark" aria-hidden="true">
+          <svg width="20" height="20" viewBox="0 0 64 64" fill="none">
+            <path d="M16 23H44M44 23L36 15M44 23L36 31" stroke="#2DD4BF" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round"/>
+            <path d="M48 41H20M20 41L28 33M20 41L28 49" stroke="#FB923C" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>
+        </span>
+        <span>Vault Relay</span>
+        <span class="brand-version">v3.3.1</span>
+      </a>
+
+      <nav class="nav-links" aria-label="Primary">
+        <a href="./#why-vault-relay" id="cmp-nav-why">Overview</a>
+        <a href="./compare.html" aria-current="page" id="cmp-nav-guide">2026 Sync Guide</a>
+        <a href="./#editions" id="cmp-nav-editions">Zero-Trust</a>
+        <a href="./#install" id="cmp-nav-install">Install (60s)</a>
+      </nav>
+
+      <div class="nav-actions">
+        <a class="btn btn-sm btn-secondary" href="https://github.com/alann5245-crypto/obsidian-vault-relay" id="cmp-nav-github">GitHub</a>
+        <a class="btn btn-sm btn-primary" href="./#install" id="cmp-nav-cta">Install Vault Relay</a>
+      </div>
+    </div>
+  </header>
+
+  <main>
+    <section class="page-hero">
+      <div class="container">
+        <div class="breadcrumb"><a href="./">Vault Relay</a> / 2026 Sync Comparison Guide</div>
+        <h1 style="font-size:clamp(1.85rem, 3.2vw, 2.55rem); line-height:1.16; letter-spacing:-0.028em; max-width:26ch;">
+          Obsidian Sync Alternatives in 2026: Honest Guide for Mobile &amp; Desktop
+        </h1>
+        <p style="margin-top:14px; color:var(--color-muted); max-width:66ch; font-size:1.04rem;">
+          <strong>TL;DR (Checked Nov 28, 2026):</strong> Official <strong>Obsidian Sync</strong> ($4–$8/mo billed annually) wins on turnkey zero-knowledge E2EE and shared team vaults. <strong>Obsidian Git</strong> wins on desktop hunk-level Git staging, though its own README warns mobile support is <em>"highly unstable"</em>. <strong>Remotely Save</strong> fits S3/Dropbox/WebDAV buckets. <strong>Vault Relay</strong> ($0 MIT) is built specifically for reliable Android, iOS, and Desktop sync through a private GitHub repository in 20 seconds without a local <code class="code-tag">.git</code> folder.
+        </p>
+      </div>
+    </section>
+
+    <section class="section">
+      <div class="container">
+        <div class="section-head">
+          <div class="section-kicker">Side-by-Side Matrix (As of Nov 2026)</div>
+          <h2>Feature, pricing, and mobile stability breakdown</h2>
+          <p>All pricing and capability claims below were verified against each project's official documentation on November 28, 2026.</p>
+        </div>
+
+        <div class="table-wrap">
+          <table class="comp-table">
+            <thead>
+              <tr>
+                <th scope="col">Dimension</th>
+                <th scope="col" class="highlight-col">Vault Relay (v3.3.1)</th>
+                <th scope="col">Official Obsidian Sync</th>
+                <th scope="col">Obsidian Git</th>
+                <th scope="col">Remotely Save</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><strong>Price</strong></td>
+                <td class="highlight-col"><strong>$0</strong> (MIT open source)</td>
+                <td>$4/mo Standard (1 vault, 1 GB, 5 MB max file) · $8/mo Plus (10 vaults, 10 GB, 200 MB max file), billed annually</td>
+                <td>$0 (MIT open source)</td>
+                <td>$0 core · PRO required for Google Drive, Box, pCloud, Azure, Full OneDrive</td>
+              </tr>
+              <tr>
+                <td><strong>Android &amp; iOS Support</strong></td>
+                <td class="highlight-col"><strong>First-class</strong> (REST API, 10-file sleep checkpoints, 60s QR pairing)</td>
+                <td>First-class native sync</td>
+                <td>Experimental via <code class="code-tag">isomorphic-git</code>; official docs advise against mobile use</td>
+                <td>Supported across S3, Dropbox, OneDrive App Folder, WebDAV</td>
+              </tr>
+              <tr>
+                <td><strong>Storage Host</strong></td>
+                <td class="highlight-col">Your own <strong>Private GitHub repository</strong></td>
+                <td>Obsidian-managed cloud servers</td>
+                <td>Any Git remote (desktop); HTTPS-only on mobile (no SSH)</td>
+                <td>S3 / R2 / B2, Dropbox, OneDrive, WebDAV (GitHub repos not listed)</td>
+              </tr>
+              <tr>
+                <td><strong>Conflict Handling</strong></td>
+                <td class="highlight-col">Active-Node Priority + <strong>1-Tap Cloud Restore</strong> (zero duplicate files)</td>
+                <td>Automatic merge + revision history</td>
+                <td>Git conflict markers &amp; diff editor</td>
+                <td>Basic duplicate handling free; Smart Conflict in PRO</td>
+              </tr>
+              <tr>
+                <td><strong>Credential Storage</strong></td>
+                <td class="highlight-col">Obsidian device-local storage (or volatile <strong>Session RAM only</strong> on <code class="code-tag">zero-trust</code> branch)</td>
+                <td>Obsidian account session</td>
+                <td>Git credential helper / Obsidian storage</td>
+                <td>Stored inside plugin <code class="code-tag">data.json</code> (docs warn to protect file)</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div class="prose-grid">
+          <article class="feature-card">
+            <h3>When to choose Official Obsidian Sync</h3>
+            <p>
+              Choose Official Obsidian Sync when you collaborate in shared vaults with teammates, want client-side zero-knowledge encryption against the cloud provider itself, sync attachments up to 200 MB (Plus plan), or want to fund Obsidian's independent core development directly.
+            </p>
+          </article>
+
+          <article class="feature-card">
+            <h3>When to choose Obsidian Git</h3>
+            <p>
+              Choose <code class="code-tag">Vinzent03/obsidian-git</code> when your vault lives exclusively on desktop machines (Windows, macOS, Linux) and you actively use Git branches, submodules, hunk-by-hunk staging, or inline merge conflict markers. Avoid relying on it on Android or iOS for multi-thousand-note vaults.
+            </p>
+          </article>
+
+          <article class="feature-card">
+            <h3>When to choose Remotely Save</h3>
+            <p>
+              Choose Remotely Save when you already maintain an S3-compatible bucket (Cloudflare R2, Backblaze B2, MinIO) or Nextcloud WebDAV server and want password-based <code class="code-tag">rclone</code> encryption rather than GitHub commit history.
+            </p>
+          </article>
+
+          <article class="feature-card">
+            <h3>When to choose Vault Relay</h3>
+            <p>
+              Choose Vault Relay when you write across Desktop + Android/iOS, already trust private GitHub repositories, want 20-second setup with 60-second QR phone pairing, and want automatic protection against public-repo leaks and <code class="code-tag">(conflict)</code> file clutter for $0.
+            </p>
+          </article>
+        </div>
+
+        <div class="feature-card" style="margin-top:28px; background:var(--color-bg-tint); border-color:var(--color-border-teal);">
+          <h3>Migrating an existing Obsidian vault to Vault Relay (2 minutes)</h3>
+          <p>
+            1. Keep a local backup copy of your vault folder. If you previously used Obsidian Git, move or archive any local <code class="code-tag">.git</code> folder outside your vault if you no longer need desktop Git staging.<br>
+            2. Install <strong>Vault Relay</strong> via BRAT (<code class="code-tag">alann5245-crypto/obsidian-vault-relay</code>), connect your private GitHub repository via <strong>Quick Token</strong>, and run your initial upload (checkpoints save every 10 files).<br>
+            3. On your phone, scan the 60-second QR code from <code class="code-tag">Settings → Vault Relay → Pair Mobile (QR)</code>. If your phone already has older drafts, Vault Relay's First-Sync Safety Gate lets you pick <strong>Use Cloud Version</strong> while preserving local drafts in Obsidian Trash.
+          </p>
+          <div style="display:flex; flex-wrap:wrap; gap:12px; margin-top:8px;">
+            <a class="btn btn-primary" href="./#install" id="cmp-bottom-install">Install Vault Relay in 60s</a>
+            <a class="btn btn-secondary" href="https://github.com/alann5245-crypto/obsidian-vault-relay" id="cmp-bottom-repo">View GitHub Repository</a>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container">
+      <div class="footer-top">
+        <div>
+          <strong style="color:#FFFFFF;">Vault Relay v3.3.1</strong>
+          <p style="margin-top:6px; color:#94A3B8;">Independent MIT open-source plugin. Competitor pricing and documentation verified November 28, 2026.</p>
+        </div>
+        <div class="footer-links">
+          <a href="./">Home</a>
+          <a href="https://github.com/alann5245-crypto/obsidian-vault-relay">GitHub</a>
+          <a href="https://github.com/alann5245-crypto/obsidian-vault-relay/releases/latest">Latest Release</a>
+          <a href="https://github.com/alann5245-crypto/obsidian-vault-relay/blob/main/DISCLAIMER.md">Disclaimer</a>
+        </div>
+      </div>
+    </div>
+  </footer>
+
+  <script src="./app.js" defer></script>
+</body>
+</html>

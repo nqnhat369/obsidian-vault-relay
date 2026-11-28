@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://alann5245-crypto.github.io/obsidian-vault-relay/sitemap.xml

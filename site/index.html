@@ -1,0 +1,581 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Vault Relay — Free Private GitHub Sync for Obsidian Mobile</title>
+  <meta name="description" content="Sync your Obsidian vault across Android, iOS, and Desktop via a private GitHub repo in 20s. Zero .git folders, 60s QR pairing, and 1-tap restore ($0 MIT).">
+  <link rel="canonical" href="https://alann5245-crypto.github.io/obsidian-vault-relay/">
+  <link rel="icon" type="image/svg+xml" href="./assets/favicon.svg">
+
+  <!-- Open Graph / Social Card -->
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="Vault Relay">
+  <meta property="og:title" content="Vault Relay — Free Private GitHub Sync for Obsidian Mobile & Desktop">
+  <meta property="og:description" content="Connect a private GitHub repo in 20 seconds, pair Android/iOS via a 60-second QR code, and sync notes directly from Obsidian for $0/month.">
+  <meta property="og:url" content="https://alann5245-crypto.github.io/obsidian-vault-relay/">
+  <meta property="og:image" content="https://alann5245-crypto.github.io/obsidian-vault-relay/assets/og-banner.png">
+  <meta property="og:image:width" content="1280">
+  <meta property="og:image:height" content="640">
+
+  <!-- Twitter Card -->
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="Vault Relay — Free Private GitHub Sync for Obsidian Mobile & Desktop">
+  <meta name="twitter:description" content="20s Quick Token setup, 60s SVG QR mobile pairing, Public Repo Safety Lock, and 1-tap cloud restore. 100% local-to-GitHub (MIT).">
+  <meta name="twitter:image" content="https://alann5245-crypto.github.io/obsidian-vault-relay/assets/og-banner.png">
+
+  <link rel="stylesheet" href="./styles.css">
+
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@graph": [
+      {
+        "@type": "WebSite",
+        "@id": "https://alann5245-crypto.github.io/obsidian-vault-relay/#website",
+        "name": "Vault Relay",
+        "url": "https://alann5245-crypto.github.io/obsidian-vault-relay/"
+      },
+      {
+        "@type": "SoftwareApplication",
+        "@id": "https://alann5245-crypto.github.io/obsidian-vault-relay/#software",
+        "name": "Vault Relay",
+        "applicationCategory": "ProductivityApplication",
+        "operatingSystem": "Android, iOS, Windows, macOS, Linux",
+        "softwareVersion": "3.3.1",
+        "license": "https://opensource.org/licenses/MIT",
+        "url": "https://alann5245-crypto.github.io/obsidian-vault-relay/",
+        "downloadUrl": "https://github.com/alann5245-crypto/obsidian-vault-relay/releases/latest",
+        "description": "Free, open-source Obsidian plugin that syncs Markdown vaults across Android, iOS, and Desktop through a user-owned private GitHub repository over REST API with zero .git folders.",
+        "offers": {
+          "@type": "Offer",
+          "price": "0",
+          "priceCurrency": "USD"
+        },
+        "author": {
+          "@type": "Person",
+          "name": "alann5245-crypto",
+          "url": "https://github.com/alann5245-crypto"
+        }
+      }
+    ]
+  }
+  </script>
+</head>
+<body>
+  <header class="site-header">
+    <div class="container nav-inner">
+      <a class="brand-link" href="./" id="nav-brand">
+        <span class="brand-mark" aria-hidden="true">
+          <svg width="20" height="20" viewBox="0 0 64 64" fill="none">
+            <path d="M16 23H44M44 23L36 15M44 23L36 31" stroke="#2DD4BF" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round"/>
+            <path d="M48 41H20M20 41L28 33M20 41L28 49" stroke="#FB923C" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>
+        </span>
+        <span>Vault Relay</span>
+        <span class="brand-version">v3.3.1</span>
+      </a>
+
+      <nav class="nav-links" aria-label="Primary">
+        <a href="#why-vault-relay" id="nav-why">Why Vault Relay</a>
+        <a href="#compare" id="nav-compare">Compare</a>
+        <a href="#editions" id="nav-editions">Zero-Trust</a>
+        <a href="#install" id="nav-install">Install (60s)</a>
+        <a href="./compare.html" id="nav-deep-compare">2026 Sync Guide</a>
+      </nav>
+
+      <div class="nav-actions">
+        <a class="btn btn-sm btn-secondary" href="https://github.com/alann5245-crypto/obsidian-vault-relay" id="nav-github">
+          <svg class="icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 .5C5.65.5.5 5.65.5 12c0 5.08 3.29 9.39 7.86 10.91.58.11.79-.25.79-.56 0-.28-.01-1.02-.02-2-3.2.7-3.88-1.54-3.88-1.54-.52-1.33-1.28-1.68-1.28-1.68-1.05-.71.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.76 2.7 1.25 3.36.96.1-.75.4-1.25.73-1.54-2.55-.29-5.24-1.28-5.24-5.69 0-1.26.45-2.29 1.19-3.1-.12-.29-.52-1.46.11-3.05 0 0 .97-.31 3.18 1.18a11.1 11.1 0 0 1 5.8 0c2.2-1.49 3.17-1.18 3.17-1.18.63 1.59.23 2.76.11 3.05.74.81 1.19 1.84 1.19 3.1 0 4.42-2.69 5.39-5.26 5.68.41.36.78 1.06.78 2.14 0 1.55-.01 2.79-.01 3.17 0 .31.21.68.8.56A11.51 11.51 0 0 0 23.5 12C23.5 5.65 18.35.5 12 .5Z"/></svg>
+          <span>GitHub</span>
+        </a>
+        <a class="btn btn-sm btn-primary" href="#install" id="nav-install-cta">Install Free</a>
+      </div>
+    </div>
+  </header>
+
+  <main>
+    <!-- Hero Section -->
+    <section class="hero">
+      <div class="container hero-grid">
+        <div>
+          <div class="hero-meta">Android · iOS · Windows · macOS · Linux</div>
+          <h1>Sync Obsidian across Mobile and Desktop via your own private GitHub repo</h1>
+          <p class="hero-lead">
+            Connect a private GitHub repository in 20 seconds, scan a 60-second QR code on your phone, and sync notes with full GitHub commit history for $0/month. Built on GitHub's REST API so mobile vaults never touch an unstable <code class="code-tag">.git</code> working tree.
+          </p>
+
+          <div class="brat-copy-box">
+            <div class="brat-copy-label">
+              <span class="brat-copy-kicker">Install via Obsidian BRAT</span>
+              <span class="brat-copy-slug">alann5245-crypto/obsidian-vault-relay</span>
+            </div>
+            <button type="button" class="btn btn-sm btn-teal" id="hero-copy-brat" data-copy-brat>
+              <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+              <span data-copy-label>Copy BRAT Slug</span>
+            </button>
+          </div>
+
+          <div class="hero-cta-row">
+            <a class="btn btn-primary" href="https://github.com/alann5245-crypto/obsidian-vault-relay/releases/latest" id="hero-download-zip">
+              <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+              <span>Download v3.3.1 (.zip)</span>
+            </a>
+            <a class="btn btn-secondary" href="https://github.com/alann5245-crypto/obsidian-vault-relay" id="hero-view-repo">
+              <span>Inspect Source on GitHub</span>
+            </a>
+          </div>
+
+          <div class="trust-strip">
+            <span class="trust-item">
+              <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+              <span>Zero middleman servers</span>
+            </span>
+            <span class="trust-item">
+              <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+              <span>Public-repo auto lock</span>
+            </span>
+            <span class="trust-item">
+              <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>
+              <span>MIT Open Source</span>
+            </span>
+          </div>
+        </div>
+
+        <!-- Interactive Live UI Explorer -->
+        <div class="demo-shell" aria-label="Interactive plugin preview">
+          <div class="demo-tabs" role="tablist" aria-label="Vault Relay screens">
+            <button type="button" role="tab" id="demo-tab-sync" aria-selected="true" aria-controls="demo-panel-sync" data-demo-target="sync" class="demo-tab">1. Daily Sync</button>
+            <button type="button" role="tab" id="demo-tab-token" aria-selected="false" aria-controls="demo-panel-token" data-demo-target="token" tabindex="-1" class="demo-tab">2. 20s Token</button>
+            <button type="button" role="tab" id="demo-tab-qr" aria-selected="false" aria-controls="demo-panel-qr" data-demo-target="qr" tabindex="-1" class="demo-tab">3. 60s QR Pair</button>
+            <button type="button" role="tab" id="demo-tab-safety" aria-selected="false" aria-controls="demo-panel-safety" data-demo-target="safety" tabindex="-1" class="demo-tab">4. Safety Gates</button>
+          </div>
+
+          <div class="obs-frame">
+            <div class="obs-frame-top">
+              <div class="obs-dots" aria-hidden="true"><span></span><span></span><span></span></div>
+              <span>Obsidian — Vault Relay v3.3.1</span>
+              <span class="m-mono">body theme tokens</span>
+            </div>
+
+            <!-- Panel 1: Daily Sync -->
+            <div class="obs-frame-body" role="tabpanel" id="demo-panel-sync" aria-labelledby="demo-tab-sync" data-demo-panel="sync">
+              <div class="m-topo">
+                <div class="m-nodes">
+                  <span class="m-pill active">Laptop</span>
+                  <span aria-hidden="true">⇄</span>
+                  <span class="m-pill m-mono">alann/private-vault</span>
+                </div>
+                <span class="m-badge-ok">Private Lock On</span>
+              </div>
+
+              <div class="m-box">
+                <div class="m-steps">
+                  <span>● Check</span>
+                  <span>● Sync</span>
+                  <span class="current">● Saved</span>
+                </div>
+                <div class="m-track"><div class="m-track-fill"></div></div>
+                <div style="display:flex; justify-content:space-between; font-size:0.83rem; font-weight:600;">
+                  <span>All notes synced</span>
+                  <span class="m-mono" style="color:var(--obs-muted);">↓ 1 · ↑ 2</span>
+                </div>
+              </div>
+
+              <div class="m-list">
+                <div class="m-row"><span class="m-pull">↓</span><span>Inbox/CapturedOnPhone.md</span><span class="m-note">pulled</span></div>
+                <div class="m-row"><span class="m-push">↑</span><span>Daily/2026-11-28.md</span><span class="m-note">pushed</span></div>
+                <div class="m-row"><span class="m-push">↑</span><span>Research/ReadingList.md</span><span class="m-note">pushed</span></div>
+              </div>
+
+              <div class="m-restore">
+                <span class="m-mono">Drafts/Scratchpad.md</span>
+                <div style="display:flex; gap:6px;">
+                  <span class="m-btn m-btn-sm m-btn-teal">Restore</span>
+                  <span class="m-btn m-btn-sm">History</span>
+                </div>
+              </div>
+
+              <div class="m-btn m-btn-teal" style="width:100%;">Sync Now</div>
+            </div>
+
+            <!-- Panel 2: 20s Quick Token -->
+            <div class="obs-frame-body" role="tabpanel" id="demo-panel-token" aria-labelledby="demo-tab-token" data-demo-panel="token" hidden>
+              <div class="m-seg">
+                <span class="active">Quick Token (Fastest)</span>
+                <span>OAuth App (8-Char Code)</span>
+              </div>
+
+              <div class="m-box">
+                <div style="font-size:0.84rem; font-weight:600;">Connect in 20 seconds (1 browser tab)</div>
+                <div style="font-size:0.78rem; color:var(--obs-muted);">Click 1A (pre-checked) or 1B (Single-Repo with Contents = Read and write):</div>
+                <div style="display:flex; flex-wrap:wrap; gap:8px; margin-top:2px;">
+                  <span class="m-btn m-btn-sm m-btn-teal">1A. Pre-filled 1-Click Token ↗</span>
+                  <span class="m-btn m-btn-sm">1B. Single-Repo Token ↗</span>
+                </div>
+                <label style="font-size:0.75rem; font-weight:600; margin-top:4px;" for="demo-pat-preview">2. Paste Token</label>
+                <input id="demo-pat-preview" class="m-input" type="text" value="github_pat_11A7X9••••••••••••••••••••" readonly>
+              </div>
+
+              <div style="display:flex; gap:8px;">
+                <span class="m-btn m-btn-teal" style="flex:1;">Connect GitHub</span>
+                <span class="m-btn">Pair from Laptop (QR)</span>
+              </div>
+            </div>
+
+            <!-- Panel 3: 60s Mobile QR -->
+            <div class="obs-frame-body" role="tabpanel" id="demo-panel-qr" aria-labelledby="demo-tab-qr" data-demo-panel="qr" hidden>
+              <div class="m-seg">
+                <span class="active">Show QR Code</span>
+                <span>Paste Pairing Code</span>
+              </div>
+
+              <div class="m-qr-grid">
+                <div class="m-qr-box">
+                  <img src="./qr-demo.svg" width="116" height="116" alt="Scannable demo QR code linking to Vault Relay">
+                </div>
+                <div style="display:flex; flex-direction:column; gap:8px;">
+                  <div style="font-size:0.9rem; font-weight:700;">Scan with your phone camera</div>
+                  <p style="font-size:0.79rem; color:var(--obs-muted); line-height:1.48;">
+                    Launches Obsidian Mobile via <span class="m-mono" style="color:var(--obs-teal);">obsidian://vault-relay-pair</span> and auto-expires after 60 seconds.
+                  </p>
+                  <span class="m-badge-ok" style="align-self:flex-start;">Expires in 58s</span>
+                </div>
+              </div>
+
+              <div class="m-btn" style="width:100%;">Copy Pairing Code</div>
+            </div>
+
+            <!-- Panel 4: Safety Gates -->
+            <div class="obs-frame-body" role="tabpanel" id="demo-panel-safety" aria-labelledby="demo-tab-safety" data-demo-panel="safety" hidden>
+              <div class="m-danger">
+                <div class="m-danger-title">Public Repository Blocked</div>
+                <div style="font-size:0.79rem; line-height:1.48;">
+                  'alann/public-notes' is Public. Vault Relay blocks syncing automatically so private notes cannot be published by mistake.
+                </div>
+              </div>
+
+              <div class="m-box">
+                <div style="font-size:0.83rem; font-weight:700; color:#FBBF24;">First sync check (2 differing notes)</div>
+                <div style="font-size:0.78rem; color:var(--obs-muted); line-height:1.46;">
+                  Connecting a populated 2nd device pauses once so you choose which copy wins. Replaced local drafts move safely to Obsidian Trash.
+                </div>
+                <div style="display:flex; gap:8px; margin-top:4px;">
+                  <span class="m-btn m-btn-sm m-btn-teal" style="flex:1;">Use Cloud Version</span>
+                  <span class="m-btn m-btn-sm" style="flex:1;">Push This Device</span>
+                </div>
+              </div>
+            </div>
+
+            <div class="obs-frame-foot">
+              <span id="demo-status-text">Vault Relay: Synced 2s ago • ↓ 1 pulled · ↑ 2 pushed</span>
+              <span class="m-mono">HTTPS → api.github.com</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Problem & Outcome Section -->
+    <section class="section" id="why-vault-relay">
+      <div class="container">
+        <div class="section-head">
+          <div class="section-kicker">Built for Real Multi-Device Vaults</div>
+          <h2>Why syncing Obsidian between phone and laptop usually frustrates people</h2>
+          <p>
+            Plain Markdown files should stay under your control without recurring fees, frozen mobile Git scans, or folders littered with duplicate conflict files.
+          </p>
+        </div>
+
+        <div class="cards-3">
+          <article class="feature-card">
+            <div class="card-icon" aria-hidden="true">
+              <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="5" y="2" width="14" height="20" rx="2"/><line x1="12" y1="18" x2="12.01" y2="18"/></svg>
+            </div>
+            <h3>Zero .git memory crashes on Mobile</h3>
+            <p>
+              Android and iOS cannot execute native Git binaries, so <code class="code-tag">isomorphic-git</code> plugins scan thousands of files in WebView RAM. Vault Relay speaks directly to GitHub's REST API with 10-file sleep checkpoints.
+            </p>
+          </article>
+
+          <article class="feature-card">
+            <div class="card-icon" aria-hidden="true">
+              <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/></svg>
+            </div>
+            <h3>1-tap Cloud Restore instead of conflict clutter</h3>
+            <p>
+              Untouched notes from other devices download automatically (<code class="code-tag">↓</code>). Notes edited on your active device push cleanly (<code class="code-tag">↑</code>) and keep a 1-tap <strong>Restore</strong> button if a newer cloud note was replaced.
+            </p>
+          </article>
+
+          <article class="feature-card">
+            <div class="card-icon" aria-hidden="true">
+              <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+            </div>
+            <h3>Cross-OS filename &amp; public-repo shields</h3>
+            <p>
+              Normalizes paths to Unicode <code class="code-tag">NFC</code> across macOS/iOS and Windows/Android/Linux, skips case-only collisions (<code class="code-tag">Todo.md</code> vs <code class="code-tag">todo.md</code>), and hard-blocks syncing to Public repositories.
+            </p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- Comparison Section -->
+    <section class="section section-alt" id="compare">
+      <div class="container">
+        <div class="section-head">
+          <div class="section-kicker">Honest Comparison (Verified Nov 2026)</div>
+          <h2>Vault Relay vs. Obsidian Sync, Obsidian Git, and Remotely Save</h2>
+          <p>
+            Different vaults have different needs. Check the full breakdown in our <a href="./compare.html">2026 Obsidian Sync Comparison Guide</a>.
+          </p>
+        </div>
+
+        <div class="table-wrap">
+          <table class="comp-table">
+            <thead>
+              <tr>
+                <th scope="col">Criteria</th>
+                <th scope="col" class="highlight-col">Vault Relay (v3.3.1)</th>
+                <th scope="col">Obsidian Sync (Official)</th>
+                <th scope="col">Obsidian Git</th>
+                <th scope="col">Remotely Save</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><strong>Annual Cost</strong></td>
+                <td class="highlight-col"><strong>$0</strong> (MIT + free private GitHub repo)</td>
+                <td>$48/yr Standard · $96/yr Plus</td>
+                <td>$0 (MIT)</td>
+                <td>$0 core · Paid PRO connectors</td>
+              </tr>
+              <tr>
+                <td><strong>Android &amp; iOS Stability</strong></td>
+                <td class="highlight-col"><strong>Built for Mobile &amp; Desktop</strong> (REST API + 10-file checkpoints)</td>
+                <td>First-party native mobile sync</td>
+                <td>Marked <em>"highly unstable"</em> on mobile in official README</td>
+                <td>Supported on S3, Dropbox, OneDrive, WebDAV</td>
+              </tr>
+              <tr>
+                <td><strong>Onboarding Speed</strong></td>
+                <td class="highlight-col"><strong>~20s Quick Token</strong> + <strong>60s QR code</strong></td>
+                <td>Obsidian account login</td>
+                <td>Clone repo + token + merge config</td>
+                <td>S3 keys, WebDAV URL, or OAuth setup</td>
+              </tr>
+              <tr>
+                <td><strong>Private GitHub Backend</strong></td>
+                <td class="highlight-col"><strong>Yes</strong> (zero <code class="code-tag">.git</code> folder in vault)</td>
+                <td>Obsidian cloud servers</td>
+                <td>Yes (requires <code class="code-tag">.git</code> folder)</td>
+                <td>Not listed in supported backends</td>
+              </tr>
+              <tr>
+                <td><strong>Client-Side E2EE</strong></td>
+                <td class="highlight-col">HTTPS to your private GitHub repo (readable on GitHub)</td>
+                <td>Yes (optional zero-knowledge key)</td>
+                <td>Plain Git files (unless git-crypt on desktop)</td>
+                <td>Optional rclone password encryption</td>
+              </tr>
+              <tr>
+                <td><strong>Best Fit For</strong></td>
+                <td class="highlight-col"><strong>Mobile + Desktop users wanting fast, $0 private GitHub sync</strong></td>
+                <td>Shared team vaults &amp; turnkey zero-knowledge E2EE</td>
+                <td>Desktop-only coders needing hunk diffs &amp; branches</td>
+                <td>Users with existing S3 / R2 / WebDAV buckets</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- Standard vs Zero-Trust Editions -->
+    <section class="section" id="editions">
+      <div class="container">
+        <div class="section-head">
+          <div class="section-kicker">Two Editions, Same Native UI</div>
+          <h2>Pick the exact convenience-to-security boundary you want</h2>
+          <p>
+            Most multi-device users install the Standard release from <code class="code-tag">main</code>. Security engineers with strict threat models can install the stripped-down <code class="code-tag">zero-trust</code> branch.
+          </p>
+        </div>
+
+        <div class="editions-grid">
+          <div class="edition-panel">
+            <div>
+              <span class="edition-badge">main branch • v3.3.1 (Recommended)</span>
+              <h3>Standard Edition</h3>
+              <p style="color:var(--color-muted); margin-top:6px;">
+                Fastest everyday experience across Laptop, Android, and iOS.
+              </p>
+              <ul class="check-list">
+                <li>
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>
+                  <span>20-second Quick Token or self-owned OAuth / GitHub App with auto <code class="code-tag">ghr_</code> refresh</span>
+                </li>
+                <li>
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>
+                  <span>60-second SVG QR mobile pairing (<code class="code-tag">obsidian://vault-relay-pair</code>)</span>
+                </li>
+                <li>
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>
+                  <span>Auto-loaded private repository dropdown + Public Repo Safety Lock</span>
+                </li>
+                <li>
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>
+                  <span>1-click updates through Obsidian BRAT</span>
+                </li>
+              </ul>
+            </div>
+            <a class="btn btn-teal" href="#install" id="edition-standard-cta">Install Standard Edition</a>
+          </div>
+
+          <div class="edition-panel zero-trust">
+            <div>
+              <span class="edition-badge">zero-trust branch • 3.3.1-zero-trust</span>
+              <h3>Zero-Trust Personal Edition</h3>
+              <p style="margin-top:6px;">
+                Physically stripped to the smallest possible network and credential surface.
+              </p>
+              <ul class="check-list">
+                <li>
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>
+                  <span>Dual-layer outbound URL firewall (<code class="code-tag" style="background:#1E293B; color:#E2E8F0;">assertPinnedRepoUrl</code>) locked to 1 repo path</span>
+                </li>
+                <li>
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>
+                  <span>Write-only token input + <strong>Session RAM only</strong> mode wiped when Obsidian closes</span>
+                </li>
+                <li>
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>
+                  <span>All OAuth, repo-listing APIs, QR exports, and <code class="code-tag" style="background:#1E293B; color:#E2E8F0;">obsidian://</code> handlers deleted from source</span>
+                </li>
+                <li>
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>
+                  <span>Permanent Private-Repo-Only lock in code with zero override toggle</span>
+                </li>
+              </ul>
+            </div>
+            <a class="btn btn-secondary" href="https://github.com/alann5245-crypto/obsidian-vault-relay/tree/zero-trust" id="edition-zerotrust-cta">Explore Zero-Trust Branch ↗</a>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 60-Second Install Section -->
+    <section class="section section-alt" id="install">
+      <div class="container">
+        <div class="section-head">
+          <div class="section-kicker">Start Syncing in Under a Minute</div>
+          <h2>Install on Desktop, Android, and iOS in 3 steps</h2>
+          <p>
+            BRAT handles hidden <code class="code-tag">.obsidian/plugins</code> folders automatically on mobile and keeps updates 1-click easy. Prefer manual installation? Grab <a href="https://github.com/alann5245-crypto/obsidian-vault-relay/releases/latest">vault-relay-3.3.1.zip</a>.
+          </p>
+        </div>
+
+        <div class="steps-grid">
+          <div class="step-card">
+            <span class="step-num">1</span>
+            <h3>Add via BRAT in Obsidian</h3>
+            <p>
+              Install <strong>BRAT</strong> from Obsidian Community Plugins, tap <strong>Add Beta plugin</strong>, and paste:
+            </p>
+            <pre class="pre-block">alann5245-crypto/obsidian-vault-relay</pre>
+            <button type="button" class="btn btn-sm btn-secondary" style="margin-top:12px; width:100%;" id="install-copy-brat" data-copy-brat>
+              <span data-copy-label>Copy Repository Slug</span>
+            </button>
+          </div>
+
+          <div class="step-card">
+            <span class="step-num">2</span>
+            <h3>Connect Private Repo (20s)</h3>
+            <p>
+              Open <strong>Vault Relay</strong> in Obsidian, click <strong>1A. Pre-filled 1-Click Token ↗</strong> (or <strong>1B. Single-Repo Token ↗</strong>), paste your token, and pick your private vault repository.
+            </p>
+          </div>
+
+          <div class="step-card">
+            <span class="step-num">3</span>
+            <h3>Scan 60s QR on Your Phone</h3>
+            <p>
+              Install Vault Relay on your phone via BRAT, then open <code class="code-tag">Settings → Vault Relay → Pair Mobile (QR)</code> on your laptop and scan with your phone camera.
+            </p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- FAQ & Honest Limitations -->
+    <section class="section" id="faq">
+      <div class="container">
+        <div class="section-head">
+          <div class="section-kicker">Transparent Scope &amp; Answers</div>
+          <h2>Frequently asked questions</h2>
+          <p>Clear answers on storage limits, credential safety, and offline edits before you connect your vault.</p>
+        </div>
+
+        <div class="faq-list">
+          <details class="faq-item">
+            <summary>Where is my GitHub token stored, and can it leak into my synced notes?</summary>
+            <p>
+              Your token is stored in Obsidian's isolated device-local storage on each device and is never written inside your vault Markdown files or plugin <code class="code-tag">data.json</code>. On the <a href="https://github.com/alann5245-crypto/obsidian-vault-relay/tree/zero-trust">Zero-Trust Edition</a>, you can choose Session-RAM-only storage so the token is wiped from memory whenever Obsidian closes.
+            </p>
+          </details>
+
+          <details class="faq-item">
+            <summary>What happens if two devices edit the exact same note while offline?</summary>
+            <p>
+              Vault Relay uses Active-Node Priority rather than line-by-line Git merge markers: untouched notes from other devices download automatically (<code class="code-tag">↓</code>), while files edited on your syncing device push cleanly (<code class="code-tag">↑</code>) without creating <code class="code-tag">(conflict-...)</code> duplicate files. Whenever a newer cloud note is replaced, Vault Relay displays a 1-tap <strong>Restore</strong> button and a direct GitHub commit <strong>History</strong> link.
+            </p>
+          </details>
+
+          <details class="faq-item">
+            <summary>What vault sizes and file types is Vault Relay built for?</summary>
+            <p>
+              Vault Relay is built for Markdown and text-first vaults under <code class="code-tag">10,000</code> files, including Canvas, Excalidraw, PDFs, and everyday images. Files above <code class="code-tag">15 MB</code> are skipped by default (adjustable up to <code class="code-tag">50 MB</code>); raw video libraries and multi-GB binary datasets are outside GitHub's intended scope.
+            </p>
+          </details>
+
+          <details class="faq-item">
+            <summary>Are my notes end-to-end encrypted before reaching GitHub?</summary>
+            <p>
+              Notes are sent directly from your device to <code class="code-tag">api.github.com</code> over HTTPS and stored as readable Markdown inside your private GitHub repository (with Public repositories blocked automatically). If your threat model requires client-side encryption against GitHub itself, choose Official Obsidian Sync with a custom encryption password or Remotely Save with rclone encryption.
+            </p>
+          </details>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container">
+      <div class="footer-top">
+        <div>
+          <strong style="color:#FFFFFF; font-size:1.05rem;">Vault Relay v3.3.1</strong>
+          <p style="margin-top:6px; color:#94A3B8; max-width:48ch;">
+            Zero-.git Obsidian to private GitHub sync for Android, iOS, and Desktop. Free and open source under the MIT License.
+          </p>
+        </div>
+
+        <div class="footer-links">
+          <a href="https://github.com/alann5245-crypto/obsidian-vault-relay" id="footer-repo">GitHub Repository</a>
+          <a href="https://github.com/alann5245-crypto/obsidian-vault-relay/releases/latest" id="footer-releases">Releases (.zip)</a>
+          <a href="https://github.com/alann5245-crypto/obsidian-vault-relay/tree/zero-trust" id="footer-zerotrust">Zero-Trust Branch</a>
+          <a href="./compare.html" id="footer-compare">2026 Sync Comparison</a>
+          <a href="./llms.txt" id="footer-llms">llms.txt</a>
+          <a href="https://github.com/alann5245-crypto/obsidian-vault-relay/blob/main/DISCLAIMER.md" id="footer-disclaimer">Disclaimer</a>
+        </div>
+      </div>
+
+      <div class="disclaimer-box">
+        <strong>Disclaimer &amp; Limitation of Liability:</strong> Vault Relay is an independent community project licensed under the MIT License and is not affiliated with, endorsed by, or sponsored by Dynalist Inc. (Obsidian) or GitHub, Inc. Provided strictly "AS IS" without warranty of any kind. All synchronization runs locally between your device and GitHub with zero author-operated backend servers or telemetry. Always maintain regular, independent offline backups of your Obsidian vault and verify that your target GitHub repository is Private.
+      </div>
+    </div>
+  </footer>
+
+  <script src="./app.js" defer></script>
+</body>
+</html>
