@@ -5,32 +5,28 @@
 
 Zero-`.git`, zero-dependency Obsidian ↔ Private GitHub sync plugin built for **Android/iOS mobile (`isDesktopOnly: false`)** and **offline/hotspot laptops**.
 
-![Vault Relay v3.0 UI Preview](assets/preview.png)
+![Vault Relay v3.1 UI Preview](assets/preview.png)
 
 ---
 
-## Key Capabilities (v3.0.0)
+## Key Capabilities (v3.1.0)
 
-- **Zero-`.git` Mobile Speed (`main.js` < 50 KB):** Talks directly to GitHub REST & Git Data APIs via Obsidian's native `requestUrl` — no `.git` folder in WebView memory, no Termux, no external npm dependencies.
-- **Two Sign-In Modes with Transparent Security Guidance:**
-  - **Sign in with GitHub (Default — Device Flow):** Convenient 8-character browser code flow with repository dropdown & 1-click private repo creation. *(Includes an explicit in-app security warning because OAuth grants broad `repo` access across your repositories.)*
-  - **Single-Repo Token (Recommended for Maximum Privacy):** Concise 3-step in-app guide to lock a GitHub Fine-grained Personal Access Token strictly to **1 fixed private repository** (`Contents: Read and write`).
-- **Zero-Touch Branch Detection (`main` / `master`):** Automatically detects and tracks your repository's default branch (`master`, `main`, etc.) without manual setup.
+- **Zero-Settings First-Run Onboarding:** Click the Ribbon Sync icon → click **Sign in with GitHub** (auto-copies an 8-character code and opens your browser) → authorize & pick **1 private repository** → done. No API keys, tokens, or terminal commands required.
+- **Single-Repo GitHub App Scope:** Uses GitHub App Device Flow (`Contents: Read and write` on **only** the single repository you grant) — never touches your other repositories. *(Power users can also paste a manual Fine-grained PAT under `Settings → Advanced`.)*
+- **Zero-Touch Branch Detection (`main` / `master`):** Automatically detects and tracks your repository's default branch without manual setup.
 - **Public Repository Safety Lock:** Automatically blocks syncing if the target repository is **Public**, preventing accidental publication of private notes.
-- **QR & Link Device Pairing:** Pair your mobile device in seconds via an auto-expiring 60-second zero-dependency SVG QR code (`obsidian://vault-relay-pair`) or copy-paste code — no buggy WebView camera permissions required.
+- **QR & Link Device Pairing:** Pair your phone in seconds via an auto-expiring 60-second zero-dependency SVG QR code (`obsidian://vault-relay-pair`) or copy-paste code — no WebView camera permissions required.
 - **Active-Node Priority + 1-Tap Cloud Restore:**
   - Untouched updates from other devices download automatically (`↓`); files touched on the syncing device win cleanly (`↑`) with **zero `(conflict-...)` clutter**.
   - Whenever a newer cloud note is replaced, the window stays open with a 1-tap **Restore** button backed by GitHub's blob history.
-- **4G Drop Checkpoints & Simultaneous Multi-Device Online Sync:** Per-file pull checkpoints, 45-minute upload cache, and automatic `HTTP 422` fast-forward rebasing when two devices sync at the same second.
+- **4G Drop Checkpoints & Simultaneous Multi-Device Online Sync:** Per-file pull checkpoints, 45-minute upload cache, and automatic `HTTP 422` fast-forward rebasing.
 
 ---
 
-## Security Comparison: Sign in with GitHub vs. Single-Repo Token
+## How Non-Technical Users Connect (30s)
 
-| Mode | Convenience | Security Scope | Recommendation |
-|---|---|---|---|
-| **Sign in with GitHub** *(Default)* | Lists repos & creates a new private repo in 1 click | Broad `repo` access across your GitHub repositories | Convenient, but wide token blast radius |
-| **Single-Repo Token** *(Fine-grained PAT)* | 30-second one-time setup on GitHub | Locked strictly to **1 private repository** (`Contents: Read & Write` only) | **Recommended for personal vaults** |
+1. **Already have GitHub:** Click the **Vault Relay** icon in Obsidian → click **Sign in with GitHub** → paste the auto-copied 8-character code → select your private vault repository → done.
+2. **New to GitHub:** Use the two built-in quick buttons (**1. Create Account ↗** → **2. Create Private Repo ↗**), then click **Sign in with GitHub** above.
 
 ---
 

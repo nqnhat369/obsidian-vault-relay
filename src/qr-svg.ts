@@ -7,6 +7,7 @@ export interface PairingPayload {
   customBranchLocked: boolean;
   authMethod: AuthMethod;
   oauthClientId?: string;
+  githubAppSlug?: string;
   pat: string;
 }
 
@@ -21,6 +22,7 @@ export function encodePairingUri(payload: PairingPayload): string {
     l: payload.customBranchLocked ? 1 : 0,
     m: payload.authMethod,
     c: payload.oauthClientId || "",
+    s: payload.githubAppSlug || "",
     t: payload.pat
   });
   const b64url = bytesToBase64(utf8ToBytes(compact))
@@ -61,6 +63,7 @@ export function decodePairingInput(raw: string): PairingPayload | null {
       customBranchLocked: Boolean(json.l),
       authMethod: json.m === "manual-pat" ? "manual-pat" : "oauth-device",
       oauthClientId: typeof json.c === "string" ? json.c : "",
+      githubAppSlug: typeof json.s === "string" ? json.s : "",
       pat: json.t.trim()
     };
   } catch {

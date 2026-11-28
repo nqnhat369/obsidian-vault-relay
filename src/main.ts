@@ -1,6 +1,7 @@
 import { Notice, Platform, Plugin, TFile, normalizePath, requestUrl } from "obsidian";
 import { normalizeVaultPath, parseRepoSlug } from "./crypto-git.ts";
 import {
+  DEFAULT_GITHUB_APP_CLIENT_ID,
   type DeviceFlowPollResult,
   type DeviceFlowStart,
   GitHubRelayClient,
@@ -9,7 +10,6 @@ import {
   type RepoAccessReport,
   type UserRepoSummary,
   VaultRelayError,
-  createGitHubPrivateRepo,
   fetchGitHubUser,
   listGitHubRepos,
   pollGitHubDeviceFlowToken,
@@ -138,7 +138,6 @@ export default class VaultRelayPlugin
       callback: () => this.openPairModal()
     });
 
-    // Native Obsidian URI Handler for 1-scan mobile QR pairing: obsidian://vault-relay-pair?d=...
     this.registerObsidianProtocolHandler("vault-relay-pair", async (params) => {
       if (!params.d) return;
       const decoded = decodePairingInput(String(params.d));
@@ -263,15 +262,9 @@ export default class VaultRelayPlugin
 
     const defaults = createDefaultDeviceConfig(Platform.isMobile);
     const savedDevice = this.app.loadLocalStorage(DEVICE_STORAGE_KEY) as Partial<DeviceLocalConfig> | null;
-    // Preserve manual-pat mode seamlessly for upgrading v2 users who already saved a PAT without OAuth login
-    const inferredMethod =
-      savedDevice?.authMethod ??
-      (savedDevice?.pat && !savedDevice?.githubUserLogin ? "manual-pat" : "oauth-device");
-
     this.deviceConfig = {
       ...defaults,
-      ...(savedDevice || {}),
-      authMethod: inferredMethod
+      ...(savedDevice || {})
     };
   }
 
@@ -293,7 +286,19 @@ export default class VaultRelayPlugin
     new Notice("Sync index rebuilt.");
   }
 
-  // ─── OAuth Device Flow & Repository Discovery Helpers ───
+  // ─── GitHub App Device Flow & Repo Selection ───
+
+  hasEffectiveClientId(): boolean {
+    return Boolean((this.deviceConfig.oauthClientId || DEFAULT_GITHUB_APP_CLIENT_ID).trim());
+  }
+
+  saveClientIdFromOnboarding(clientId: string, appSlug?: string): void {
+    this.deviceConfig.oauthClientId = clientId.trim();
+    if (appSlug && appSlug.trim()) {
+      this.deviceConfig.githubAppSlug = appSlug.trim();
+    }
+    this.saveDeviceConfig();
+  }
 
   async beginDeviceFlow(): Promise<DeviceFlowStart> {
     return startGitHubDeviceFlow(this.deviceConfig.oauthClientId, obsidianHttpTransport);
@@ -306,6 +311,7 @@ export default class VaultRelayPlugin
       obsidianHttpTransport
     );
     if (res.status === "authorized") {
+      this.deviceConfig.authMethod = "oauth-device";
       this.deviceConfig.pat = res.accessToken;
       try {
         this.deviceConfig.githubUserLogin = await fetchGitHubUser(
@@ -313,10 +319,11 @@ export default class VaultRelayPlugin
           obsidianHttpTransport
         );
       } catch {
-        this.deviceConfig.githubUserLogin = "GitHub User";
+        this.deviceConfig.githubUserLogin = "GitHub";
       }
       this.saveDeviceConfig();
       this.refreshStatusPill();
+      this.notifyModalListeners();
     }
     return res;
   }
@@ -325,14 +332,37 @@ export default class VaultRelayPlugin
     return listGitHubRepos(this.deviceConfig.pat, obsidianHttpTransport);
   }
 
-  async createNewPrivateVaultRepo(name: string): Promise<UserRepoSummary> {
-    return createGitHubPrivateRepo(name, this.deviceConfig.pat, obsidianHttpTransport);
+  async selectRepository(
+    nextRepo: string,
+    knownDefaultBranch?: string,
+    knownPrivate?: boolean
+  ): Promise<void> {
+    if (this.dataState.repo && nextRepo && nextRepo !== this.dataState.repo) {
+      this.dataState.lastSyncedSha = {};
+      this.dataState.uploadedBlobCache = {};
+      this.dataState.recentOverwrites = [];
+      this.dataState.lastKnownPrivate = null;
+    }
+    this.dataState.repo = nextRepo;
+    if (knownDefaultBranch && !this.dataState.customBranchLocked) {
+      this.dataState.branch = knownDefaultBranch;
+    }
+    if (knownPrivate !== undefined) {
+      this.dataState.lastKnownPrivate = knownPrivate;
+    }
+    await this.persistVaultData();
+    this.refreshStatusPill();
+    this.notifyModalListeners();
   }
 
   // ─── PairModalHost ───
 
   openPairModal(mode?: "send" | "receive"): void {
     new PairDeviceModal(this.app, this, mode).open();
+  }
+
+  openPairReceiveModal(): void {
+    this.openPairModal("receive");
   }
 
   canExportPairing(): boolean {
@@ -345,7 +375,8 @@ export default class VaultRelayPlugin
       branch: this.dataState.branch,
       customBranchLocked: this.dataState.customBranchLocked,
       authMethod: this.deviceConfig.authMethod,
-      oauthClientId: this.deviceConfig.oauthClientId,
+      oauthClientId: this.deviceConfig.oauthClientId || DEFAULT_GITHUB_APP_CLIENT_ID,
+      githubAppSlug: this.deviceConfig.githubAppSlug,
       pat: this.deviceConfig.pat
     };
   }
@@ -369,6 +400,9 @@ export default class VaultRelayPlugin
     this.deviceConfig.authMethod = payload.authMethod;
     if (payload.oauthClientId) {
       this.deviceConfig.oauthClientId = payload.oauthClientId;
+    }
+    if (payload.githubAppSlug) {
+      this.deviceConfig.githubAppSlug = payload.githubAppSlug;
     }
     this.deviceConfig.pat = payload.pat;
     this.saveDeviceConfig();
@@ -412,8 +446,12 @@ export default class VaultRelayPlugin
     return this.dataState.recentOverwrites;
   }
 
+  hasToken(): boolean {
+    return this.deviceConfig.pat.trim().length > 0;
+  }
+
   isConfigured(): boolean {
-    return Boolean(parseRepoSlug(this.dataState.repo) && this.deviceConfig.pat.trim().length > 0);
+    return Boolean(parseRepoSlug(this.dataState.repo) && this.hasToken());
   }
 
   openPluginSettings(): void {
@@ -489,10 +527,10 @@ export default class VaultRelayPlugin
   private buildGitHubClient(): GitHubRelayClient {
     const parsed = parseRepoSlug(this.dataState.repo);
     if (!parsed) {
-      throw new VaultRelayError("not-found", "Enter a valid owner/repo repository");
+      throw new VaultRelayError("not-found", "Choose a repository first");
     }
-    if (!this.deviceConfig.pat.trim()) {
-      throw new VaultRelayError("auth", "Connect your GitHub account or token first");
+    if (!this.hasToken()) {
+      throw new VaultRelayError("auth", "Sign in with GitHub first");
     }
     return new GitHubRelayClient({
       owner: parsed.owner,
@@ -527,7 +565,7 @@ export default class VaultRelayPlugin
     if (this.snapshot.running) return;
     if (!this.isConfigured()) {
       if (!opts.silentBackground) {
-        new Notice("Set up your GitHub account and repository in Vault Relay settings.");
+        this.openSyncPulseModal(false);
       }
       return;
     }
@@ -600,7 +638,7 @@ export default class VaultRelayPlugin
 
     if (this.ribbonIconEl) {
       const tip = !this.isConfigured()
-        ? "Vault Relay: Set up"
+        ? "Vault Relay: Click to Sign in & Set up"
         : pubBlocked
           ? "Vault Relay: Public repo blocked"
           : this.snapshot.running
@@ -616,7 +654,7 @@ export default class VaultRelayPlugin
     this.statusDotEl.className = "vr-dot";
     if (!this.isConfigured()) {
       this.statusDotEl.addClass("is-dirty");
-      this.statusTextEl.setText("Vault Relay • Set up");
+      this.statusTextEl.setText("Vault Relay • Sign in");
       return;
     }
 

@@ -1,5 +1,25 @@
 import { base64ToBytes, bytesToBase64 } from "./crypto-git.ts";
 
+/**
+ * Optional built-in GitHub App credentials for 0-config "Sign in with GitHub".
+ * Can also be set or overridden in Settings -> Advanced -> GitHub App Client ID.
+ */
+export const DEFAULT_GITHUB_APP_CLIENT_ID = "";
+export const DEFAULT_GITHUB_APP_SLUG = "vault-relay-sync";
+
+export const PREFILLED_GITHUB_APP_NEW_URL =
+  "https://github.com/settings/apps/new?name=vault-relay-sync&description=Zero-.git+Obsidian+to+Private+GitHub+Sync&url=https://github.com/alann5245-crypto/obsidian-vault-relay&webhook_active=false&public=true&contents=write";
+
+export const GITHUB_SIGNUP_URL = "https://github.com/signup";
+export const GITHUB_NEW_PRIVATE_REPO_URL =
+  "https://github.com/new?visibility=private&name=my-obsidian-vault";
+export const FINE_GRAINED_PAT_URL = "https://github.com/settings/personal-access-tokens/new";
+
+export function buildGitHubAppInstallUrl(appSlug: string): string {
+  const clean = (appSlug || DEFAULT_GITHUB_APP_SLUG).trim() || DEFAULT_GITHUB_APP_SLUG;
+  return `https://github.com/apps/${encodeURIComponent(clean)}/installations/new`;
+}
+
 export interface HttpRequestOptions {
   url: string;
   method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
@@ -89,17 +109,23 @@ export interface GitHubRelayClientConfig {
 }
 
 /**
- * Starts RFC 8628 GitHub OAuth Device Flow without requiring a backend server or client_secret.
+ * Starts RFC 8628 Device Flow for either a GitHub App (Iv...) or OAuth App (Ov...).
+ * GitHub Apps automatically scope permissions to installed repositories without OAuth scopes.
  */
 export async function startGitHubDeviceFlow(
   clientId: string,
-  transport: HttpTransport,
-  scope = "repo"
+  transport: HttpTransport
 ): Promise<DeviceFlowStart> {
-  const cleanId = clientId.trim();
+  const cleanId = (clientId || DEFAULT_GITHUB_APP_CLIENT_ID).trim();
   if (!cleanId) {
-    throw new VaultRelayError("auth", "Enter a GitHub OAuth App Client ID first, or switch to Single-Repo Token.");
+    throw new VaultRelayError(
+      "auth",
+      "GitHub App Client ID is not configured yet. Paste your Iv... Client ID once under Advanced."
+    );
   }
+
+  const isGitHubApp = cleanId.startsWith("Iv");
+  const payload = isGitHubApp ? { client_id: cleanId } : { client_id: cleanId, scope: "repo" };
 
   let res: HttpResponseResult;
   try {
@@ -110,7 +136,7 @@ export async function startGitHubDeviceFlow(
         Accept: "application/json",
         "Content-Type": "application/json"
       },
-      body: JSON.stringify({ client_id: cleanId, scope })
+      body: JSON.stringify(payload)
     });
   } catch {
     throw new VaultRelayError("offline", "Offline — check your internet connection");
@@ -120,7 +146,7 @@ export async function startGitHubDeviceFlow(
   if (res.status >= 400 || !data.device_code || !data.user_code) {
     const msg =
       data.error_description ||
-      "Unable to start Sign in with GitHub. Ensure 'Enable Device Flow' is checked in your GitHub OAuth App.";
+      "Unable to start Sign in with GitHub. Make sure 'Enable Device Flow' is checked in your GitHub App.";
     throw new VaultRelayError("auth", msg, res.status);
   }
 
@@ -138,6 +164,7 @@ export async function pollGitHubDeviceFlowToken(
   deviceCode: string,
   transport: HttpTransport
 ): Promise<DeviceFlowPollResult> {
+  const cleanId = (clientId || DEFAULT_GITHUB_APP_CLIENT_ID).trim();
   let res: HttpResponseResult;
   try {
     res = await transport({
@@ -148,7 +175,7 @@ export async function pollGitHubDeviceFlowToken(
         "Content-Type": "application/json"
       },
       body: JSON.stringify({
-        client_id: clientId.trim(),
+        client_id: cleanId,
         device_code: deviceCode,
         grant_type: "urn:ietf:params:oauth:grant-type:device_code"
       })
@@ -190,44 +217,89 @@ export async function fetchGitHubUser(pat: string, transport: HttpTransport): Pr
     }
   });
   if (res.status >= 400 || typeof res.json?.login !== "string") {
-    throw new VaultRelayError("auth", "Invalid or expired GitHub token", res.status);
+    throw new VaultRelayError("auth", "Invalid or expired GitHub sign-in", res.status);
   }
   return res.json.login;
 }
 
+/**
+ * Lists accessible repositories seamlessly for:
+ * - GitHub App user-to-server tokens (ghu_...) via /user/installations -> /user/installations/{id}/repositories
+ * - OAuth tokens (gho_...) & Fine-grained PATs (github_pat_...) via /user/repos
+ */
 export async function listGitHubRepos(
   pat: string,
   transport: HttpTransport
 ): Promise<UserRepoSummary[]> {
+  const cleanPat = pat.trim();
+  const headers = {
+    Accept: "application/vnd.github+json",
+    Authorization: `Bearer ${cleanPat}`,
+    "X-GitHub-Api-Version": "2022-11-28"
+  };
+
+  const toSummary = (r: any): UserRepoSummary => ({
+    fullName: String(r.full_name),
+    isPrivate: Boolean(r.private),
+    defaultBranch: String(r.default_branch || "main")
+  });
+
+  if (cleanPat.startsWith("ghu_")) {
+    let instRes: HttpResponseResult;
+    try {
+      instRes = await transport({
+        url: "https://api.github.com/user/installations?per_page=100",
+        method: "GET",
+        headers
+      });
+    } catch {
+      throw new VaultRelayError("offline", "Offline — check your internet connection");
+    }
+
+    if (instRes.status === 401) {
+      throw new VaultRelayError("auth", "GitHub session expired — please sign in again", 401);
+    }
+
+    if (instRes.status === 200 && Array.isArray(instRes.json?.installations)) {
+      const seen = new Map<string, UserRepoSummary>();
+      for (const inst of instRes.json.installations) {
+        if (!inst?.id) continue;
+        const repoRes = await transport({
+          url: `https://api.github.com/user/installations/${inst.id}/repositories?per_page=100`,
+          method: "GET",
+          headers
+        });
+        if (repoRes.status === 200 && Array.isArray(repoRes.json?.repositories)) {
+          for (const r of repoRes.json.repositories) {
+            if (r && typeof r.full_name === "string") {
+              seen.set(r.full_name, toSummary(r));
+            }
+          }
+        }
+      }
+      return [...seen.values()];
+    }
+  }
+
   let res: HttpResponseResult;
   try {
     res = await transport({
       url: "https://api.github.com/user/repos?per_page=100&sort=updated&affiliation=owner,collaborator",
       method: "GET",
-      headers: {
-        Accept: "application/vnd.github+json",
-        Authorization: `Bearer ${pat.trim()}`,
-        "X-GitHub-Api-Version": "2022-11-28"
-      }
+      headers
     });
   } catch {
     throw new VaultRelayError("offline", "Offline — check your internet connection");
   }
 
   if (res.status === 401) {
-    throw new VaultRelayError("auth", "Invalid or expired GitHub token", 401);
+    throw new VaultRelayError("auth", "Invalid or expired GitHub sign-in", 401);
   }
   if (res.status >= 400 || !Array.isArray(res.json)) {
     throw new VaultRelayError("api", `Unable to list repositories (HTTP ${res.status})`, res.status);
   }
 
-  return res.json
-    .filter((r: any) => r && typeof r.full_name === "string")
-    .map((r: any) => ({
-      fullName: String(r.full_name),
-      isPrivate: Boolean(r.private),
-      defaultBranch: String(r.default_branch || "main")
-    }));
+  return res.json.filter((r: any) => r && typeof r.full_name === "string").map(toSummary);
 }
 
 export async function createGitHubPrivateRepo(
@@ -265,7 +337,7 @@ export async function createGitHubPrivateRepo(
   if (res.status === 403 || res.status === 401) {
     throw new VaultRelayError(
       "forbidden",
-      "Single-repo tokens cannot create new repositories. Create the private repo on GitHub first, or use Sign in with GitHub.",
+      "Click 'Create Empty Private Repo on GitHub ↗' to create the private repo in your browser, then select it.",
       res.status
     );
   }
@@ -333,7 +405,7 @@ export class GitHubRelayClient {
     }
 
     if (res.status === 401) {
-      throw new VaultRelayError("auth", "Invalid or expired GitHub sign-in / token", 401);
+      throw new VaultRelayError("auth", "Invalid or expired GitHub sign-in", 401);
     }
 
     if (res.status === 403) {
@@ -341,7 +413,7 @@ export class GitHubRelayClient {
       if (remaining === "0") {
         throw new VaultRelayError("rate-limit", "GitHub hourly limit reached — try again shortly", 403);
       }
-      throw new VaultRelayError("forbidden", "Token lacks 'Contents: Read and write' access", 403);
+      throw new VaultRelayError("forbidden", "App or token lacks 'Contents: Read and write' access", 403);
     }
 
     return res;
@@ -357,7 +429,7 @@ export class GitHubRelayClient {
   async verifyRepoAccess(): Promise<RepoAccessReport> {
     const res = await this.request("GET", this.repoBase);
     if (res.status === 404) {
-      throw new VaultRelayError("not-found", `Repository '${this.owner}/${this.repo}' not found`, 404);
+      throw new VaultRelayError("not-found", `Repository '${this.owner}/${this.repo}' not found or not granted`, 404);
     }
     if (res.status >= 400) {
       throw new VaultRelayError("api", `GitHub HTTP ${res.status}`, res.status);
@@ -378,10 +450,9 @@ export class GitHubRelayClient {
   }
 
   async fetchRemoteSnapshot(): Promise<RemoteTreeSnapshot> {
-    // 1. Pre-flight metadata check: enforces Public Repo Safety Gate & auto-resolves default branch (main vs master)
     const repoRes = await this.request("GET", this.repoBase);
     if (repoRes.status === 404) {
-      throw new VaultRelayError("not-found", `Repository '${this.owner}/${this.repo}' not found`, 404);
+      throw new VaultRelayError("not-found", `Repository '${this.owner}/${this.repo}' not found or not granted`, 404);
     }
     if (repoRes.status >= 400) {
       throw new VaultRelayError("api", `GitHub HTTP ${repoRes.status}`, repoRes.status);

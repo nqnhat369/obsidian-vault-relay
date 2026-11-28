@@ -70,6 +70,7 @@ export interface VaultRelayData {
 export interface DeviceLocalConfig {
   authMethod: AuthMethod;
   oauthClientId: string;
+  githubAppSlug: string;
   githubUserLogin: string;
   pat: string;
   deviceLabel: string;
@@ -99,6 +100,7 @@ export function createDefaultDeviceConfig(isMobile: boolean): DeviceLocalConfig 
   return {
     authMethod: "oauth-device",
     oauthClientId: "",
+    githubAppSlug: "vault-relay-sync",
     githubUserLogin: "",
     pat: "",
     deviceLabel: isMobile ? "Mobile" : "Laptop",

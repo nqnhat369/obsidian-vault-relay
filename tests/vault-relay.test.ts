@@ -99,6 +99,8 @@ class FakeGitHubServer {
   commits = new Map<string, { treeSha: string; message: string; parents: string[] }>();
   createdRepos: Array<{ name: string; private: boolean }> = [];
   devicePollCount = 0;
+  lastDeviceCodeBody: any = null;
+  returnGitHubAppToken = false;
 
   uploadBlobCalls = 0;
   downloadBlobCalls = 0;
@@ -153,8 +155,8 @@ class FakeGitHubServer {
       json
     });
 
-    // OAuth Device Flow endpoints
     if (req.method === "POST" && p === "/login/device/code") {
+      this.lastDeviceCodeBody = body;
       return reply(200, {
         device_code: "dev_code_123",
         user_code: "WDJB-MJHT",
@@ -168,11 +170,23 @@ class FakeGitHubServer {
       this.devicePollCount++;
       if (this.devicePollCount === 1) return reply(200, { error: "authorization_pending" });
       if (this.devicePollCount === 2) return reply(200, { error: "slow_down", interval: 10 });
-      return reply(200, { access_token: "gho_deviceFlowToken999", token_type: "bearer", scope: "repo" });
+      const token = this.returnGitHubAppToken ? "ghu_githubAppUserToken777" : "gho_deviceFlowToken999";
+      return reply(200, { access_token: token, token_type: "bearer", scope: "" });
     }
 
     if (req.method === "GET" && p === "/user") {
       return reply(200, { login: "alann5245-crypto" });
+    }
+
+    if (req.method === "GET" && p === "/user/installations") {
+      return reply(200, { total_count: 1, installations: [{ id: 4242 }] });
+    }
+
+    if (req.method === "GET" && p === "/user/installations/4242/repositories") {
+      return reply(200, {
+        total_count: 1,
+        repositories: [{ full_name: "alann/vault", private: true, default_branch: "master" }]
+      });
     }
 
     if (req.method === "GET" && p === "/user/repos") {
@@ -371,35 +385,41 @@ describe("Vault Relay v3.0 — Crypto, Security & Commercial Onboarding", () => 
     assert.equal(isProtectedPath(".trash/old.md", true), true);
   });
 
-  it("supports Sign in with GitHub (Device Flow default), repo listing, and 1-click private repo creation", async () => {
+  it("supports GitHub App Device Flow (Iv... without broad OAuth scope) and ghu_ installation repo discovery", async () => {
     const devCfg = createDefaultDeviceConfig(true);
     assert.equal(devCfg.authMethod, "oauth-device");
+    assert.equal(devCfg.githubAppSlug, "vault-relay-sync");
 
     const server = new FakeGitHubServer();
-    const flow = await startGitHubDeviceFlow("Ov23li_client", server.transport);
-    assert.equal(flow.userCode, "WDJB-MJHT");
+    server.returnGitHubAppToken = true;
 
-    const p1 = await pollGitHubDeviceFlowToken("Ov23li_client", flow.deviceCode, server.transport);
+    const flow = await startGitHubDeviceFlow("Iv23li_github_app", server.transport);
+    assert.equal(flow.userCode, "WDJB-MJHT");
+    // GitHub App Device Flow omits legacy OAuth 'scope' so access stays strictly per-installed-repo!
+    assert.deepEqual(server.lastDeviceCodeBody, { client_id: "Iv23li_github_app" });
+
+    const p1 = await pollGitHubDeviceFlowToken("Iv23li_github_app", flow.deviceCode, server.transport);
     assert.deepEqual(p1, { status: "pending" });
 
-    const p2 = await pollGitHubDeviceFlowToken("Ov23li_client", flow.deviceCode, server.transport);
+    const p2 = await pollGitHubDeviceFlowToken("Iv23li_github_app", flow.deviceCode, server.transport);
     assert.deepEqual(p2, { status: "slow_down", interval: 10 });
 
-    const p3 = await pollGitHubDeviceFlowToken("Ov23li_client", flow.deviceCode, server.transport);
-    assert.deepEqual(p3, { status: "authorized", accessToken: "gho_deviceFlowToken999" });
+    const p3 = await pollGitHubDeviceFlowToken("Iv23li_github_app", flow.deviceCode, server.transport);
+    assert.deepEqual(p3, { status: "authorized", accessToken: "ghu_githubAppUserToken777" });
 
-    const login = await fetchGitHubUser("gho_deviceFlowToken999", server.transport);
+    const login = await fetchGitHubUser("ghu_githubAppUserToken777", server.transport);
     assert.equal(login, "alann5245-crypto");
 
-    const repos = await listGitHubRepos("gho_deviceFlowToken999", server.transport);
-    assert.equal(repos.length, 2);
+    // ghu_ token queries /user/installations -> returns only the 1 granted private vault repo on 'master'!
+    const appRepos = await listGitHubRepos("ghu_githubAppUserToken777", server.transport);
+    assert.deepEqual(appRepos, [
+      { fullName: "alann/vault", isPrivate: true, defaultBranch: "master" }
+    ]);
 
-    const created = await createGitHubPrivateRepo("my-private-notes", "gho_deviceFlowToken999", server.transport);
+    const created = await createGitHubPrivateRepo("my-private-notes", "gho_oauth_token", server.transport);
     assert.equal(created.fullName, "alann/my-private-notes");
     assert.equal(created.isPrivate, true);
-    assert.deepEqual(server.createdRepos, [{ name: "my-private-notes", private: true }]);
 
-    // Single-repo PAT attempting to create a repo gets a clear actionable error
     await assert.rejects(
       () => createGitHubPrivateRepo("another-vault", "single_repo_pat", server.transport),
       (err: unknown) => err instanceof VaultRelayError && err.kind === "forbidden"

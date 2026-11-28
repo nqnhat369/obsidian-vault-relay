@@ -1,11 +1,17 @@
 import { App, Notice, PluginSettingTab, Setting, setIcon } from "obsidian";
 import { parseRepoSlug } from "./crypto-git.ts";
-import type { DeviceFlowStart, RepoAccessReport, UserRepoSummary } from "./github-api.ts";
+import {
+  type DeviceFlowStart,
+  FINE_GRAINED_PAT_URL,
+  GITHUB_NEW_PRIVATE_REPO_URL,
+  GITHUB_SIGNUP_URL,
+  PREFILLED_GITHUB_APP_NEW_URL,
+  type RepoAccessReport,
+  type UserRepoSummary,
+  buildGitHubAppInstallUrl
+} from "./github-api.ts";
 import type VaultRelayPlugin from "./main.ts";
-import type { AuthMethod, TriggerMode } from "./types.ts";
-
-const FINE_GRAINED_PAT_URL = "https://github.com/settings/personal-access-tokens/new";
-const NEW_OAUTH_APP_URL = "https://github.com/settings/applications/new";
+import type { TriggerMode } from "./types.ts";
 
 export class VaultRelaySettingTab extends PluginSettingTab {
   private readonly plugin: VaultRelayPlugin;
@@ -15,9 +21,6 @@ export class VaultRelaySettingTab extends PluginSettingTab {
 
   private reposLoading = false;
   private loadedRepos: UserRepoSummary[] = [];
-  private showCreateRepoRow = false;
-  private newRepoName = "my-obsidian-vault";
-  private creatingRepo = false;
 
   private deviceFlow: DeviceFlowStart | null = null;
   private deviceFlowStarting = false;
@@ -41,204 +44,141 @@ export class VaultRelaySettingTab extends PluginSettingTab {
     }
   }
 
-  private setAuthMethod(method: AuthMethod): void {
-    this.stopDeviceFlowPolling();
-    this.deviceFlow = null;
-    this.plugin.deviceConfig.authMethod = method;
-    this.plugin.saveDeviceConfig();
-    this.display();
-  }
-
   display(): void {
     const { containerEl } = this;
     containerEl.empty();
 
     const root = containerEl.createDiv({ cls: "vr-settings" });
-    const authMethod = this.plugin.deviceConfig.authMethod;
-    const hasToken = this.plugin.deviceConfig.pat.trim().length > 0;
+    const hasToken = this.plugin.hasToken();
 
     // ═══════════════════════════════════════════════════════════════════════
-    // CARD 1: GitHub Authentication (Default: Sign in with GitHub + Security Warning)
+    // CARD 1: Pure 1-Click GitHub Sign-In (No 2-Tab Confusion)
     // ═══════════════════════════════════════════════════════════════════════
     const authCard = root.createDiv({ cls: "vr-card" });
     const authHead = authCard.createDiv({ cls: "vr-card-head" });
     const authTitle = authHead.createEl("h3", { cls: "vr-card-title" });
     const keyIcon = authTitle.createSpan({ attr: { "aria-hidden": "true" } });
     setIcon(keyIcon, "key-round");
-    authTitle.createSpan({ text: "1. GitHub Account" });
-    authHead.createSpan({ cls: "vr-tag", text: "Stored on this device only" });
+    authTitle.createSpan({ text: "1. GitHub Sign-In" });
+    authHead.createSpan({ cls: "vr-tag", text: "Single-repo scoped" });
 
-    // Segmented Switcher: Default = Sign in with GitHub | Safer = Single-Repo Token
-    const seg = authCard.createDiv({ cls: "vr-seg-bar" });
-    const oauthBtn = seg.createEl("button", {
-      cls: `vr-seg-btn${authMethod === "oauth-device" ? " is-active" : ""}`,
-      text: "Sign in with GitHub (Default)"
-    });
-    oauthBtn.addEventListener("click", () => this.setAuthMethod("oauth-device"));
+    if (hasToken) {
+      const accountName = this.plugin.deviceConfig.githubUserLogin
+        ? `Connected as @${this.plugin.deviceConfig.githubUserLogin}`
+        : "Connected to GitHub";
 
-    const patBtn = seg.createEl("button", {
-      cls: `vr-seg-btn${authMethod === "manual-pat" ? " is-active" : ""}`,
-      text: "Single-Repo Token (Safer)"
-    });
-    patBtn.addEventListener("click", () => this.setAuthMethod("manual-pat"));
+      const connectedSetting = new Setting(authCard)
+        .setName(accountName)
+        .setDesc("Stored privately on this device only");
 
-    if (authMethod === "oauth-device") {
-      // Clear Security Warning + Recommendation to use Single-Repo Token
-      const adv = authCard.createDiv({ cls: "vr-advisory" });
-      const warnIcon = adv.createSpan({ cls: "vr-adv-icon", attr: { "aria-hidden": "true" } });
-      setIcon(warnIcon, "shield-alert");
-      const advBody = adv.createDiv();
-      advBody.createEl("strong", { text: "Security Warning: " });
-      advBody.createSpan({
-        text: "Sign in with GitHub (and automatic repo listing/creation) grants broad 'repo' read/write access across all your repositories. For stronger security, we recommend "
+      connectedSetting.addButton((btn) =>
+        btn.setButtonText("Pair Mobile (QR)").onClick(() => {
+          this.plugin.openPairModal("send");
+        })
+      );
+
+      connectedSetting.addButton((btn) =>
+        btn.setButtonText("Sign out").onClick(() => {
+          this.plugin.deviceConfig.pat = "";
+          this.plugin.deviceConfig.githubUserLogin = "";
+          this.plugin.saveDeviceConfig();
+          this.loadedRepos = [];
+          this.plugin.refreshStatusPill();
+          this.display();
+        })
+      );
+    } else if (this.deviceFlow) {
+      const codeBox = authCard.createDiv({ cls: "vr-device-code-box" });
+      codeBox.createDiv({
+        cls: "vr-qr-caption",
+        text: "Code copied! Paste on GitHub and click Authorize:"
       });
-      const switchLink = advBody.createEl("button", {
-        cls: "vr-link-btn",
-        text: "Single-Repo Token (Safer)"
+      codeBox.createDiv({ cls: "vr-user-code", text: this.deviceFlow.userCode });
+      const actRow = codeBox.createDiv({ cls: "vr-inline-create" });
+      const openBtn = actRow.createEl("button", {
+        cls: "vr-btn vr-btn-accent",
+        text: "Copy & Open GitHub ↗"
       });
-      switchLink.addEventListener("click", () => this.setAuthMethod("manual-pat"));
-      advBody.createSpan({ text: " so your token can only touch 1 fixed private repository." });
-
-      if (hasToken && this.plugin.deviceConfig.githubUserLogin) {
-        new Setting(authCard)
-          .setName(`Signed in as @${this.plugin.deviceConfig.githubUserLogin}`)
-          .setDesc("Connected via GitHub Device Flow on this device")
-          .addButton((btn) =>
-            btn.setButtonText("Sign out").onClick(() => {
-              this.plugin.deviceConfig.pat = "";
-              this.plugin.deviceConfig.githubUserLogin = "";
-              this.plugin.saveDeviceConfig();
-              this.loadedRepos = [];
-              this.plugin.refreshStatusPill();
-              this.display();
-            })
-          );
-      } else {
-        new Setting(authCard)
-          .setName("GitHub OAuth Client ID")
-          .setDesc("Your own GitHub OAuth App Client ID (with 'Enable Device Flow' checked — zero third-party app servers)")
-          .addText((text) =>
-            text
-              .setPlaceholder("Ov23li...")
-              .setValue(this.plugin.deviceConfig.oauthClientId)
-              .onChange((val) => {
-                this.plugin.deviceConfig.oauthClientId = val.trim();
-                this.plugin.saveDeviceConfig();
-              })
-          )
-          .addExtraButton((btn) =>
-            btn
-              .setIcon("external-link")
-              .setTooltip("Register free OAuth App on GitHub")
-              .onClick(() => window.open(NEW_OAUTH_APP_URL, "_blank"))
-          );
-
-        if (!this.deviceFlow) {
-          new Setting(authCard)
-            .setName("Authorize with GitHub")
-            .setDesc("Generates a one-time 8-character code to approve in your browser")
-            .addButton((btn) =>
-              btn
-                .setButtonText(this.deviceFlowStarting ? "Starting..." : "Sign in with GitHub")
-                .setCta()
-                .setDisabled(this.deviceFlowStarting)
-                .onClick(async () => {
-                  this.deviceFlowStarting = true;
-                  this.display();
-                  try {
-                    this.deviceFlow = await this.plugin.beginDeviceFlow();
-                    this.startPollingLoop();
-                  } catch (err) {
-                    new Notice(err instanceof Error ? err.message : String(err));
-                  } finally {
-                    this.deviceFlowStarting = false;
-                    this.display();
-                  }
-                })
-            );
-        } else {
-          const codeBox = authCard.createDiv({ cls: "vr-device-code-box" });
-          codeBox.createDiv({ cls: "vr-qr-caption", text: "Enter this code on GitHub to authorize:" });
-          codeBox.createDiv({ cls: "vr-user-code", text: this.deviceFlow.userCode });
-          const actRow = codeBox.createDiv({ cls: "vr-inline-create" });
-          const openBtn = actRow.createEl("button", {
-            cls: "vr-btn vr-btn-accent",
-            text: "Copy Code & Open GitHub ↗"
-          });
-          openBtn.addEventListener("click", async () => {
-            if (!this.deviceFlow) return;
-            try {
-              await navigator.clipboard.writeText(this.deviceFlow.userCode);
-            } catch {
-              // Clipboard unavailable
-            }
-            window.open(this.deviceFlow.verificationUri, "_blank");
-          });
-
-          const cancelBtn = actRow.createEl("button", {
-            cls: "vr-btn",
-            text: "Cancel"
-          });
-          cancelBtn.addEventListener("click", () => {
-            this.stopDeviceFlowPolling();
-            this.deviceFlow = null;
-            this.display();
-          });
+      openBtn.addEventListener("click", async () => {
+        if (!this.deviceFlow) return;
+        try {
+          await navigator.clipboard.writeText(this.deviceFlow.userCode);
+        } catch {
+          // Clipboard restricted
         }
-      }
-    } else {
-      // Single-Repo Manual PAT Mode — Concise, Complete 3-Step Guide
-      const ol = authCard.createEl("ol", { cls: "vr-guide-list" });
-      const li1 = ol.createEl("li");
-      li1.createEl("strong", { text: "Repository access: " });
-      li1.createSpan({ text: "Choose 'Only select repositories' and pick your 1 fixed private vault repo." });
-
-      const li2 = ol.createEl("li");
-      li2.createEl("strong", { text: "Permissions: " });
-      li2.createSpan({ text: "Open Repository permissions → set Contents to Read and write (leave everything else Off)." });
-
-      const li3 = ol.createEl("li");
-      li3.createEl("strong", { text: "Paste below: " });
-      li3.createSpan({ text: "Generate the token and paste it into the field below." });
-
-      const tokenSetting = new Setting(authCard)
-        .setName("Single-Repo Token")
-        .setDesc("Fine-grained PAT locked to 1 private repository");
-
-      tokenSetting.addText((text) => {
-        text.inputEl.type = this.showToken ? "text" : "password";
-        text.inputEl.autocomplete = "off";
-        text.inputEl.spellcheck = false;
-        text
-          .setPlaceholder("github_pat_...")
-          .setValue(this.plugin.deviceConfig.pat)
-          .onChange((val) => {
-            this.plugin.deviceConfig.pat = val.trim();
-            this.plugin.deviceConfig.githubUserLogin = "";
-            this.plugin.saveDeviceConfig();
-            this.plugin.refreshStatusPill();
-          });
+        window.open(this.deviceFlow.verificationUri, "_blank");
       });
 
-      tokenSetting.addExtraButton((btn) =>
+      const cancelBtn = actRow.createEl("button", { cls: "vr-btn", text: "Cancel" });
+      cancelBtn.addEventListener("click", () => {
+        this.stopDeviceFlowPolling();
+        this.deviceFlow = null;
+        this.display();
+      });
+    } else {
+      const loginSetting = new Setting(authCard)
+        .setName("Connect your GitHub account")
+        .setDesc(
+          this.plugin.hasEffectiveClientId()
+            ? "Copies an 8-character code and opens GitHub in your browser — no API keys or commands"
+            : "Set your GitHub App Client ID once under Advanced (or click Pair QR if already set up on another device)"
+        );
+
+      loginSetting.addButton((btn) =>
+        btn.setButtonText("Pair QR").onClick(() => {
+          this.plugin.openPairModal("receive");
+        })
+      );
+
+      loginSetting.addButton((btn) =>
         btn
-          .setIcon(this.showToken ? "eye-off" : "eye")
-          .setTooltip(this.showToken ? "Hide" : "Show")
-          .onClick(() => {
-            this.showToken = !this.showToken;
+          .setButtonText(this.deviceFlowStarting ? "Opening..." : "Sign in with GitHub")
+          .setCta()
+          .setDisabled(this.deviceFlowStarting)
+          .onClick(async () => {
+            if (!this.plugin.hasEffectiveClientId()) {
+              this.plugin.openSyncPulseModal(false);
+              return;
+            }
+            this.deviceFlowStarting = true;
             this.display();
+            try {
+              const flow = await this.plugin.beginDeviceFlow();
+              this.deviceFlow = flow;
+              try {
+                await navigator.clipboard.writeText(flow.userCode);
+                new Notice(`Code ${flow.userCode} copied — paste on GitHub & click Authorize.`);
+              } catch {
+                // Ignore clipboard block
+              }
+              window.open(flow.verificationUri, "_blank");
+              this.startPollingLoop();
+            } catch (err) {
+              new Notice(err instanceof Error ? err.message : String(err));
+            } finally {
+              this.deviceFlowStarting = false;
+              this.display();
+            }
           })
       );
 
-      tokenSetting.addButton((btn) =>
-        btn.setButtonText("Create on GitHub ↗").onClick(() => {
-          window.open(FINE_GRAINED_PAT_URL, "_blank");
-        })
-      );
+      new Setting(authCard)
+        .setName("First time using GitHub?")
+        .setDesc("Create a free account and an empty Private repository in two clicks")
+        .addButton((btn) =>
+          btn.setButtonText("1. Create Account ↗").onClick(() => {
+            window.open(GITHUB_SIGNUP_URL, "_blank");
+          })
+        )
+        .addButton((btn) =>
+          btn.setButtonText("2. Create Private Repo ↗").onClick(() => {
+            window.open(GITHUB_NEW_PRIVATE_REPO_URL, "_blank");
+          })
+        );
     }
 
     // ═══════════════════════════════════════════════════════════════════════
-    // CARD 2: Vault Repository (Dropdown + 1-Click Create Private + Public Safety Gate)
+    // CARD 2: Private Vault Repository
     // ═══════════════════════════════════════════════════════════════════════
     const repoCard = root.createDiv({ cls: "vr-card" });
     const repoHead = repoCard.createDiv({ cls: "vr-card-head" });
@@ -253,7 +193,6 @@ export class VaultRelaySettingTab extends PluginSettingTab {
         : `Auto branch (${this.plugin.dataState.branch})`
     });
 
-    // Public Repo Danger Alert if detected
     if (this.plugin.isPublicRepoBlocked()) {
       const danger = repoCard.createDiv({ cls: "vr-danger-banner" });
       const dTitle = danger.createDiv({ cls: "vr-danger-title" });
@@ -262,19 +201,17 @@ export class VaultRelaySettingTab extends PluginSettingTab {
       dTitle.createSpan({ text: "Public Repository Blocked" });
       danger.createDiv({
         cls: "vr-danger-desc",
-        text: `'${this.plugin.dataState.repo}' is currently Public — anyone online can view your notes. Change repository visibility to Private on GitHub, or unlock public sync in Advanced below.`
+        text: `'${this.plugin.dataState.repo}' is Public — anyone online can view your notes. Switch it to Private on GitHub, or unlock public sync in Advanced below.`
       });
     }
 
-    // Repository Picker Dropdown (when repos loaded) + Load/Create Actions
     if (this.loadedRepos.length > 0) {
       new Setting(repoCard)
-        .setName("Choose from your GitHub repositories")
+        .setName("Choose repository")
         .addDropdown((drop) => {
           drop.addOption("", "Select a repository...");
           for (const r of this.loadedRepos) {
-            const tag = r.isPrivate ? "Private" : "PUBLIC ⚠";
-            drop.addOption(r.fullName, `${r.fullName} (${tag})`);
+            drop.addOption(r.fullName, `${r.fullName} (${r.isPrivate ? "Private" : "PUBLIC ⚠"})`);
           }
           if (this.loadedRepos.some((r) => r.fullName === this.plugin.dataState.repo)) {
             drop.setValue(this.plugin.dataState.repo);
@@ -282,31 +219,31 @@ export class VaultRelaySettingTab extends PluginSettingTab {
           drop.onChange(async (selected) => {
             if (!selected) return;
             const found = this.loadedRepos.find((r) => r.fullName === selected);
-            await this.applyNewRepository(selected, found?.defaultBranch, found?.isPrivate);
+            await this.plugin.selectRepository(selected, found?.defaultBranch, found?.isPrivate);
             this.display();
           });
         });
     }
 
-    const repoInputSetting = new Setting(repoCard)
+    const repoSetting = new Setting(repoCard)
       .setName("Repository")
-      .setDesc("Format: owner/repo (default branch main/master is detected automatically)");
+      .setDesc("Select which 1 private repository Vault Relay is allowed to sync");
 
-    repoInputSetting.addText((text) =>
+    repoSetting.addText((text) =>
       text
-        .setPlaceholder("owner/my-private-vault")
+        .setPlaceholder("owner/my-obsidian-vault")
         .setValue(this.plugin.dataState.repo)
         .onChange(async (val) => {
           const parsed = parseRepoSlug(val);
           const nextRepo = parsed ? parsed.normalized : val.trim();
-          await this.applyNewRepository(nextRepo);
+          await this.plugin.selectRepository(nextRepo);
         })
     );
 
     if (hasToken) {
-      repoInputSetting.addButton((btn) =>
+      repoSetting.addButton((btn) =>
         btn
-          .setButtonText(this.reposLoading ? "Loading..." : "Load Repos")
+          .setButtonText(this.reposLoading ? "Loading..." : "Load List")
           .setDisabled(this.reposLoading)
           .onClick(async () => {
             this.reposLoading = true;
@@ -315,7 +252,9 @@ export class VaultRelaySettingTab extends PluginSettingTab {
               this.loadedRepos = await this.plugin.fetchAccessibleRepos();
               if (this.loadedRepos.length === 1 && !this.plugin.dataState.repo) {
                 const only = this.loadedRepos[0];
-                await this.applyNewRepository(only.fullName, only.defaultBranch, only.isPrivate);
+                await this.plugin.selectRepository(only.fullName, only.defaultBranch, only.isPrivate);
+              } else if (this.loadedRepos.length === 0) {
+                new Notice("No repo granted yet — click 'Grant Repo on GitHub ↗'.");
               }
             } catch (err) {
               new Notice(err instanceof Error ? err.message : String(err));
@@ -325,101 +264,52 @@ export class VaultRelaySettingTab extends PluginSettingTab {
             }
           })
       );
-    }
 
-    // 1-Click Create Private Vault Repo (with explicit permission note)
-    const createSetting = new Setting(repoCard)
-      .setName("Need a fresh private repository?")
-      .setDesc(
-        "Creates a 100% Private repository on your GitHub account (requires Sign in with GitHub; Single-Repo Tokens must create the repo on GitHub first)."
+      repoSetting.addButton((btn) =>
+        btn.setButtonText("Grant Repo on GitHub ↗").onClick(() => {
+          window.open(
+            buildGitHubAppInstallUrl(this.plugin.deviceConfig.githubAppSlug),
+            "_blank"
+          );
+        })
       );
-
-    createSetting.addButton((btn) =>
-      btn
-        .setButtonText(this.showCreateRepoRow ? "Cancel" : "+ New Private Repo")
-        .onClick(() => {
-          this.showCreateRepoRow = !this.showCreateRepoRow;
-          this.display();
-        })
-    );
-
-    if (this.showCreateRepoRow) {
-      const createRow = repoCard.createDiv({ cls: "vr-inline-create" });
-      const nameInput = createRow.createEl("input", {
-        cls: "vr-pair-input",
-        attr: { type: "text", placeholder: "my-obsidian-vault" }
-      });
-      nameInput.value = this.newRepoName;
-      nameInput.addEventListener("input", () => {
-        this.newRepoName = nameInput.value;
-      });
-
-      const confirmBtn = createRow.createEl("button", {
-        cls: "vr-btn vr-btn-accent",
-        text: this.creatingRepo ? "Creating..." : "Create Private Repo"
-      });
-      confirmBtn.disabled = this.creatingRepo;
-      confirmBtn.addEventListener("click", async () => {
-        this.creatingRepo = true;
-        this.display();
-        try {
-          const created = await this.plugin.createNewPrivateVaultRepo(this.newRepoName);
-          await this.applyNewRepository(created.fullName, created.defaultBranch, true);
-          this.showCreateRepoRow = false;
-          this.healthResult = {
-            ok: true,
-            text: `✓ Created private repository '${created.fullName}' (${created.defaultBranch})`
-          };
-        } catch (err) {
-          this.healthResult = {
-            ok: false,
-            text: err instanceof Error ? err.message : String(err)
-          };
-        } finally {
-          this.creatingRepo = false;
-          this.display();
-        }
-      });
     }
 
-    // Verify Connection + Pair Mobile (QR)
-    const verifySetting = new Setting(repoCard)
-      .setName("Verify & Pair Devices")
-      .setDesc("Auto-detects main/master branch, checks Private status, or pairs your phone via QR");
-
-    verifySetting.addButton((btn) =>
-      btn.setButtonText("Pair Mobile (QR)").onClick(() => {
-        this.plugin.openPairModal();
-      })
-    );
-
-    verifySetting.addButton((btn) =>
-      btn
-        .setButtonText(this.testingConnection ? "Checking..." : "Verify Connection")
-        .setCta()
-        .setDisabled(this.testingConnection)
-        .onClick(async () => {
-          this.testingConnection = true;
-          this.display();
-          try {
-            const r: RepoAccessReport = await this.plugin.verifyConnection();
-            const vis = r.isPrivate ? "Private" : "PUBLIC ⚠";
-            const perm = r.canPush ? "Read & Write" : "Read-only";
-            this.healthResult = {
-              ok: r.canPush && (r.isPrivate || this.plugin.dataState.allowPublicRepo),
-              text: `✓ ${r.fullName} • ${vis} • Branch '${this.plugin.dataState.branch}' • ${perm}`
-            };
-          } catch (err) {
-            this.healthResult = {
-              ok: false,
-              text: err instanceof Error ? err.message : String(err)
-            };
-          } finally {
-            this.testingConnection = false;
-            this.display();
-          }
+    new Setting(repoCard)
+      .setName("Connection check")
+      .setDesc("Verifies Private status and auto-detects main/master branch")
+      .addButton((btn) =>
+        btn.setButtonText("+ Empty Private Repo ↗").onClick(() => {
+          window.open(GITHUB_NEW_PRIVATE_REPO_URL, "_blank");
         })
-    );
+      )
+      .addButton((btn) =>
+        btn
+          .setButtonText(this.testingConnection ? "Checking..." : "Verify Connection")
+          .setCta()
+          .setDisabled(this.testingConnection)
+          .onClick(async () => {
+            this.testingConnection = true;
+            this.display();
+            try {
+              const r: RepoAccessReport = await this.plugin.verifyConnection();
+              const vis = r.isPrivate ? "Private" : "PUBLIC ⚠";
+              const perm = r.canPush ? "Read & Write" : "Read-only";
+              this.healthResult = {
+                ok: r.canPush && (r.isPrivate || this.plugin.dataState.allowPublicRepo),
+                text: `✓ ${r.fullName} • ${vis} • Branch '${this.plugin.dataState.branch}' • ${perm}`
+              };
+            } catch (err) {
+              this.healthResult = {
+                ok: false,
+                text: err instanceof Error ? err.message : String(err)
+              };
+            } finally {
+              this.testingConnection = false;
+              this.display();
+            }
+          })
+      );
 
     if (this.healthResult) {
       repoCard.createDiv({
@@ -487,14 +377,81 @@ export class VaultRelaySettingTab extends PluginSettingTab {
     }
 
     // ═══════════════════════════════════════════════════════════════════════
-    // ACCORDION: Advanced (Custom Branch Override, Public Repo Override, .obsidian, Index)
+    // ACCORDION: Advanced (GitHub App ID, Manual Token Alternative, Branch, Safety)
     // ═══════════════════════════════════════════════════════════════════════
     const adv = root.createEl("details", { cls: "vr-details" });
     adv.createEl("summary", { text: "Advanced" });
 
     new Setting(adv)
+      .setName("GitHub App Client ID")
+      .setDesc("Pre-filled creator sets Contents: Read & Write and Any account (tick 'Enable Device Flow' & uncheck 'Expire tokens')")
+      .addText((text) =>
+        text
+          .setPlaceholder("Iv23li...")
+          .setValue(this.plugin.deviceConfig.oauthClientId)
+          .onChange((val) => {
+            this.plugin.deviceConfig.oauthClientId = val.trim();
+            this.plugin.saveDeviceConfig();
+          })
+      )
+      .addButton((btn) =>
+        btn.setButtonText("Create Pre-filled App ↗").onClick(() => {
+          window.open(PREFILLED_GITHUB_APP_NEW_URL, "_blank");
+        })
+      );
+
+    new Setting(adv)
+      .setName("GitHub App slug")
+      .setDesc("Slug in https://github.com/apps/<slug>/installations/new")
+      .addText((text) =>
+        text
+          .setPlaceholder("vault-relay-sync")
+          .setValue(this.plugin.deviceConfig.githubAppSlug)
+          .onChange((val) => {
+            this.plugin.deviceConfig.githubAppSlug = val.trim() || "vault-relay-sync";
+            this.plugin.saveDeviceConfig();
+          })
+      );
+
+    const tokenSetting = new Setting(adv)
+      .setName("Alternative: Manual Single-Repo Token")
+      .setDesc("Optional Fine-grained PAT (Only select repositories → 1 private repo → Contents: Read & write)");
+
+    tokenSetting.addText((text) => {
+      text.inputEl.type = this.showToken ? "text" : "password";
+      text.inputEl.autocomplete = "off";
+      text.inputEl.spellcheck = false;
+      text
+        .setPlaceholder("github_pat_...")
+        .setValue(this.plugin.deviceConfig.pat)
+        .onChange((val) => {
+          this.plugin.deviceConfig.pat = val.trim();
+          this.plugin.deviceConfig.authMethod = "manual-pat";
+          this.plugin.deviceConfig.githubUserLogin = "";
+          this.plugin.saveDeviceConfig();
+          this.plugin.refreshStatusPill();
+        });
+    });
+
+    tokenSetting.addExtraButton((btn) =>
+      btn
+        .setIcon(this.showToken ? "eye-off" : "eye")
+        .setTooltip(this.showToken ? "Hide" : "Show")
+        .onClick(() => {
+          this.showToken = !this.showToken;
+          this.display();
+        })
+    );
+
+    tokenSetting.addButton((btn) =>
+      btn.setButtonText("New Token ↗").onClick(() => {
+        window.open(FINE_GRAINED_PAT_URL, "_blank");
+      })
+    );
+
+    new Setting(adv)
       .setName("Lock custom branch name")
-      .setDesc("Off by default — Vault Relay automatically uses your repository's default branch (main or master)")
+      .setDesc("Off by default — automatically uses your repository's default branch (main or master)")
       .addToggle((tog) =>
         tog.setValue(this.plugin.dataState.customBranchLocked).onChange(async (val) => {
           this.plugin.dataState.customBranchLocked = val;
@@ -517,7 +474,7 @@ export class VaultRelaySettingTab extends PluginSettingTab {
 
     new Setting(adv)
       .setName("Allow public repository sync (Not recommended)")
-      .setDesc("Blocked by default so private notes are never accidentally uploaded to a public GitHub repo")
+      .setDesc("Blocked by default so private notes are never uploaded to a public repository")
       .addToggle((tog) =>
         tog.setValue(this.plugin.dataState.allowPublicRepo).onChange(async (val) => {
           this.plugin.dataState.allowPublicRepo = val;
@@ -561,33 +518,10 @@ export class VaultRelaySettingTab extends PluginSettingTab {
         })
       );
 
-    // ─── Zero-Liability Notice ───
     root.createDiv({
       cls: "vr-disclaimer-note",
       text: "Disclaimer: Vault Relay is an independent open-source tool provided 'AS IS' without warranty of any kind (MIT License). All sync traffic runs directly between your device and GitHub; you assume sole responsibility for maintaining independent backups, verifying repository privacy, and safeguarding your credentials."
     });
-  }
-
-  private async applyNewRepository(
-    nextRepo: string,
-    knownDefaultBranch?: string,
-    knownPrivate?: boolean
-  ): Promise<void> {
-    if (this.plugin.dataState.repo && nextRepo && nextRepo !== this.plugin.dataState.repo) {
-      this.plugin.dataState.lastSyncedSha = {};
-      this.plugin.dataState.uploadedBlobCache = {};
-      this.plugin.dataState.recentOverwrites = [];
-      this.plugin.dataState.lastKnownPrivate = null;
-    }
-    this.plugin.dataState.repo = nextRepo;
-    if (knownDefaultBranch && !this.plugin.dataState.customBranchLocked) {
-      this.plugin.dataState.branch = knownDefaultBranch;
-    }
-    if (knownPrivate !== undefined) {
-      this.plugin.dataState.lastKnownPrivate = knownPrivate;
-    }
-    await this.plugin.persistVaultData();
-    this.plugin.refreshStatusPill();
   }
 
   private startPollingLoop(): void {
@@ -609,10 +543,10 @@ export class VaultRelaySettingTab extends PluginSettingTab {
             this.loadedRepos = await this.plugin.fetchAccessibleRepos();
             if (this.loadedRepos.length === 1 && !this.plugin.dataState.repo) {
               const only = this.loadedRepos[0];
-              await this.applyNewRepository(only.fullName, only.defaultBranch, only.isPrivate);
+              await this.plugin.selectRepository(only.fullName, only.defaultBranch, only.isPrivate);
             }
           } catch {
-            // Ignore optional repo preload failure
+            // Optional repo preload
           }
           new Notice("Signed in with GitHub.");
           this.display();
