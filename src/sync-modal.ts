@@ -1,5 +1,6 @@
 import { App, Modal, Notice, Platform, setIcon } from "obsidian";
 import {
+  CLASSIC_ONE_CLICK_TOKEN_URL,
   type DeviceFlowPollResult,
   type DeviceFlowStart,
   FINE_GRAINED_PAT_URL,
@@ -56,7 +57,8 @@ export class SyncPulseModal extends Modal {
   private scheduledFinishTs: number | null = null;
   private busyUndoId: string | null = null;
 
-  // Inline Zero-Settings Onboarding State
+  // Low-Touch Onboarding State ("token" is fastest 1-trip default unless Client ID already saved)
+  private onboardingTab: "token" | "oauth" = "token";
   private flow: DeviceFlowStart | null = null;
   private startingFlow = false;
   private pollTimer: ReturnType<typeof setTimeout> | null = null;
@@ -66,7 +68,6 @@ export class SyncPulseModal extends Modal {
   private availableRepos: UserRepoSummary[] = [];
   private tempClientId = "";
   private tempAppSlug = "";
-  private useInlinePat = false;
   private tempManualPat = "";
   private savingManualPat = false;
   private focusHandler: (() => void) | null = null;
@@ -75,6 +76,8 @@ export class SyncPulseModal extends Modal {
     super(app);
     this.host = host;
     this.autoStart = autoStart;
+    this.onboardingTab = host.hasEffectiveClientId() ? "oauth" : "token";
+    this.tempClientId = host.getDeviceConfig().oauthClientId || "";
     this.tempAppSlug = host.getDeviceConfig().githubAppSlug || generateSuggestedAppSlug();
   }
 
@@ -85,7 +88,6 @@ export class SyncPulseModal extends Modal {
       this.maybeScheduleAutoClose();
     });
 
-    // Auto-refresh repos when user returns from GitHub browser tab after installing/creating repo
     this.focusHandler = () => {
       if (this.host.hasToken() && !this.host.isConfigured() && !this.loadingRepos) {
         void this.refreshReposForOnboarding(true);
@@ -200,7 +202,7 @@ export class SyncPulseModal extends Modal {
       this.beginPollingDeviceFlow(flow);
     } catch (err) {
       if (err instanceof VaultRelayError && err.kind === "rate-limit") {
-        this.useInlinePat = true;
+        this.onboardingTab = "token";
       }
       new Notice(err instanceof Error ? err.message : String(err));
     } finally {
@@ -271,203 +273,16 @@ export class SyncPulseModal extends Modal {
     const repoText = !configured
       ? hasToken
         ? "Select repository"
-        : "Sign in"
+        : "Connect GitHub"
       : this.host.isCustomBranchLocked()
         ? `${this.host.getRepoLabel()}:${this.host.getBranchLabel()}`
         : this.host.getRepoLabel();
     repoPill.createSpan({ cls: "vr-mono", text: repoText });
 
     // ═══════════════════════════════════════════════════════════════════════
-    // ONBOARDING STEP A: Not Signed In Yet (Self-Owned App or Inline Token)
+    // ONBOARDING STEP A: Low-Touch 2-Tab Connect (Quick Token vs OAuth App)
     // ═══════════════════════════════════════════════════════════════════════
     if (!hasToken) {
-      if (this.useInlinePat) {
-        const patBox = root.createDiv({ cls: "vr-stage-box" });
-        patBox.createDiv({
-          cls: "vr-status-row",
-          text: "Single-Repo Personal Token (No hourly limit)"
-        });
-        patBox.createDiv({
-          cls: "vr-qr-caption",
-          text: "On GitHub: select 'Only select repositories' → your 1 private vault → Permissions: Contents (Read and write)."
-        });
-        const openTokenBtn = patBox.createEl("button", {
-          cls: "vr-btn",
-          text: "1. Open GitHub Token Page ↗"
-        });
-        openTokenBtn.addEventListener("click", () => {
-          window.open(FINE_GRAINED_PAT_URL, "_blank");
-        });
-
-        const patInput = patBox.createEl("input", {
-          cls: "vr-pair-input",
-          attr: {
-            type: "password",
-            placeholder: "2. Paste token (github_pat_...)",
-            autocomplete: "off"
-          }
-        });
-        patInput.value = this.tempManualPat;
-        patInput.addEventListener("input", () => {
-          this.tempManualPat = patInput.value;
-        });
-
-        const footer = root.createDiv({ cls: "vr-footer" });
-        const savePatBtn = footer.createEl("button", {
-          cls: "vr-btn vr-btn-accent vr-btn-main",
-          text: this.savingManualPat ? "Connecting..." : "Save Token & Continue"
-        });
-        savePatBtn.disabled = this.savingManualPat;
-        savePatBtn.addEventListener("click", async () => {
-          if (!this.tempManualPat.trim()) {
-            new Notice("Paste your github_pat_... token first.");
-            return;
-          }
-          this.savingManualPat = true;
-          this.render();
-          try {
-            await this.host.saveManualTokenFromOnboarding(this.tempManualPat.trim());
-            this.tempManualPat = "";
-            this.useInlinePat = false;
-            await this.refreshReposForOnboarding(true);
-          } catch (err) {
-            new Notice(err instanceof Error ? err.message : String(err));
-          } finally {
-            this.savingManualPat = false;
-            this.render();
-          }
-        });
-
-        const backBtn = footer.createEl("button", {
-          cls: "vr-btn",
-          text: "← App Login"
-        });
-        backBtn.addEventListener("click", () => {
-          this.useInlinePat = false;
-          this.render();
-        });
-        return;
-      }
-
-      if (!this.host.hasEffectiveClientId()) {
-        const box = root.createDiv({ cls: "vr-stage-box" });
-        box.createDiv({
-          cls: "vr-status-row",
-          text: "One-time Personal Client ID setup (30s)"
-        });
-        box.createDiv({
-          cls: "vr-qr-caption",
-          text: "Create a personal OAuth App (1A) or Single-Repo GitHub App (1B) on your own GitHub account, then paste its Client ID:"
-        });
-
-        const formBtns = box.createDiv({ cls: "vr-inline-create" });
-        const oauthBtn = formBtns.createEl("button", {
-          cls: "vr-btn vr-btn-sm vr-btn-accent",
-          text: "1A. OAuth App Form ↗"
-        });
-        oauthBtn.addEventListener("click", () => {
-          window.open(GITHUB_OAUTH_APP_NEW_URL, "_blank");
-        });
-
-        const openPreBtn = formBtns.createEl("button", {
-          cls: "vr-btn vr-btn-sm",
-          text: "1B. Pre-filled GitHub App ↗"
-        });
-        openPreBtn.addEventListener("click", () => {
-          window.open(buildPrefilledGitHubAppUrl(this.tempAppSlug), "_blank");
-        });
-
-        const copyHomeBtn = formBtns.createEl("button", {
-          cls: "vr-btn vr-btn-sm",
-          text: "Copy https://obsidian.md"
-        });
-        copyHomeBtn.addEventListener("click", async () => {
-          try {
-            await navigator.clipboard.writeText(OBSIDIAN_HOMEPAGE_URL);
-            new Notice(`Copied ${OBSIDIAN_HOMEPAGE_URL}`);
-          } catch {
-            new Notice(OBSIDIAN_HOMEPAGE_URL);
-          }
-        });
-
-        const guide = box.createEl("details", { cls: "vr-details" });
-        guide.createEl("summary", {
-          text: "What to fill in on GitHub (Name, URL, Checkboxes)"
-        });
-        const steps = guide.createEl("ol", { cls: "vr-guide-list" });
-        const addStep = (b: string, t: string) => {
-          const li = steps.createEl("li");
-          li.createEl("strong", { text: b });
-          li.createSpan({ text: ` ${t}` });
-        };
-        addStep("Application name:", "Any name you want (e.g. My Vault Relay).");
-        addStep("Homepage URL & Redirect URI:", "https://obsidian.md (leave Wildcard UNCHECKED ☐).");
-        addStep("☑ Enable Device Flow:", "CHECK THIS BOX (leave 'Expire tokens' UNCHECKED ☐).");
-        addStep("Register & Copy:", "Click Register → copy ONLY Client ID (Ov23li... or Iv23li...).");
-
-        const idInput = box.createEl("input", {
-          cls: "vr-pair-input",
-          attr: {
-            type: "text",
-            placeholder: "2. Paste Client ID (Ov23li... or Iv23li...)"
-          }
-        });
-        idInput.value = this.tempClientId;
-        const slugInput = box.createEl("input", {
-          cls: "vr-pair-input",
-          attr: {
-            type: "text",
-            placeholder: "GitHub App slug (only for Iv... apps; ignored for Ov...)"
-          }
-        });
-        slugInput.value = this.tempAppSlug;
-        slugInput.style.display = this.tempClientId.trim().startsWith("Ov") ? "none" : "";
-        slugInput.addEventListener("input", () => {
-          this.tempAppSlug = slugInput.value;
-        });
-
-        idInput.addEventListener("input", () => {
-          this.tempClientId = idInput.value;
-          slugInput.style.display = this.tempClientId.trim().startsWith("Ov") ? "none" : "";
-        });
-
-        const footer = root.createDiv({ cls: "vr-footer" });
-        const saveAndLoginBtn = footer.createEl("button", {
-          cls: "vr-btn vr-btn-accent vr-btn-main",
-          text: "Save & Sign in with GitHub"
-        });
-        saveAndLoginBtn.addEventListener("click", () => {
-          if (!this.tempClientId.trim()) {
-            new Notice("Paste your Ov23li... or Iv23li... Client ID first.");
-            return;
-          }
-          const cleanSlug = parseAppSlugInput(this.tempAppSlug);
-          this.host.saveClientIdFromOnboarding(this.tempClientId.trim(), cleanSlug);
-          void this.launchOneClickLogin();
-        });
-
-        const pairBtn = footer.createEl("button", {
-          cls: "vr-btn",
-          text: "Pair QR"
-        });
-        pairBtn.addEventListener("click", () => {
-          this.close();
-          this.host.openPairReceiveModal();
-        });
-
-        const altRow = root.createDiv({ cls: "vr-autoclose-hint" });
-        altRow.createSpan({ text: "Prefer a direct token?" });
-        const patLink = altRow.createEl("button", {
-          cls: "vr-link-btn",
-          text: "Paste Single-Repo Token →"
-        });
-        patLink.addEventListener("click", () => {
-          this.useInlinePat = true;
-          this.render();
-        });
-        return;
-      }
-
       if (this.flow) {
         const codeBox = root.createDiv({ cls: "vr-device-code-box" });
         codeBox.createDiv({
@@ -498,50 +313,251 @@ export class SyncPulseModal extends Modal {
         return;
       }
 
-      const mainLoginBtn = root.createEl("button", {
-        cls: "vr-btn vr-btn-accent",
-        text: this.startingFlow ? "Opening GitHub..." : "Sign in with GitHub"
+      const seg = root.createDiv({ cls: "vr-seg-bar" });
+      const tokTab = seg.createEl("button", {
+        cls: `vr-seg-btn${this.onboardingTab === "token" ? " is-active" : ""}`,
+        text: "Quick Token (Fastest)"
       });
-      mainLoginBtn.disabled = this.startingFlow;
-      mainLoginBtn.addEventListener("click", () => {
-        void this.launchOneClickLogin();
-      });
-
-      const pairRow = root.createDiv({ cls: "vr-autoclose-hint" });
-      const pairLink = pairRow.createEl("button", {
-        cls: "vr-link-btn",
-        text: "Pair via QR Code →"
-      });
-      pairLink.addEventListener("click", () => {
-        this.close();
-        this.host.openPairReceiveModal();
-      });
-
-      const patLink = pairRow.createEl("button", {
-        cls: "vr-link-btn",
-        text: "Use Single-Repo Token →"
-      });
-      patLink.addEventListener("click", () => {
-        this.useInlinePat = true;
+      tokTab.addEventListener("click", () => {
+        this.onboardingTab = "token";
         this.render();
       });
 
-      const newBox = root.createDiv({ cls: "vr-stage-box" });
-      newBox.createDiv({ cls: "vr-qr-caption", text: "First time on GitHub?" });
-      const newLinks = newBox.createDiv({ cls: "vr-footer" });
-      const signupBtn = newLinks.createEl("button", {
-        cls: "vr-btn vr-btn-sm vr-btn-main",
-        text: "1. Create Account ↗"
+      const oauthTab = seg.createEl("button", {
+        cls: `vr-seg-btn${this.onboardingTab === "oauth" ? " is-active" : ""}`,
+        text: "OAuth App (8-Char Code)"
       });
-      signupBtn.addEventListener("click", () => window.open(GITHUB_SIGNUP_URL, "_blank"));
+      oauthTab.addEventListener("click", () => {
+        this.onboardingTab = "oauth";
+        this.render();
+      });
 
-      const createRepoBtn = newLinks.createEl("button", {
-        cls: "vr-btn vr-btn-sm vr-btn-main",
-        text: "2. Create Private Repo ↗"
+      if (this.onboardingTab === "token") {
+        const patBox = root.createDiv({ cls: "vr-stage-box" });
+        patBox.createDiv({
+          cls: "vr-status-row",
+          text: "Connect in 20 seconds (1 browser tab)"
+        });
+        patBox.createDiv({
+          cls: "vr-qr-caption",
+          text: "Click 1A (pre-checked — just scroll down & click Generate token) or 1B (Single-Repo: set Contents = Read and write):"
+        });
+
+        const tokenBtns = patBox.createDiv({ cls: "vr-inline-create" });
+        const oneClickBtn = tokenBtns.createEl("button", {
+          cls: "vr-btn vr-btn-sm vr-btn-accent",
+          text: "1A. Pre-filled 1-Click Token ↗"
+        });
+        oneClickBtn.addEventListener("click", () => {
+          window.open(CLASSIC_ONE_CLICK_TOKEN_URL, "_blank");
+        });
+
+        const fineBtn = tokenBtns.createEl("button", {
+          cls: "vr-btn vr-btn-sm",
+          text: "1B. Single-Repo Token ↗"
+        });
+        fineBtn.addEventListener("click", () => {
+          window.open(FINE_GRAINED_PAT_URL, "_blank");
+        });
+
+        patBox.createEl("label", {
+          cls: "vr-field-label",
+          text: "2. Paste Token",
+          attr: { for: "vr-modal-pat-input" }
+        });
+        const patInput = patBox.createEl("input", {
+          cls: "vr-pair-input",
+          attr: {
+            id: "vr-modal-pat-input",
+            type: "password",
+            placeholder: "ghp_... or github_pat_...",
+            autocomplete: "off",
+            spellcheck: "false"
+          }
+        });
+        patInput.value = this.tempManualPat;
+        patInput.addEventListener("input", () => {
+          this.tempManualPat = patInput.value;
+        });
+
+        const footer = root.createDiv({ cls: "vr-footer" });
+        const savePatBtn = footer.createEl("button", {
+          cls: "vr-btn vr-btn-accent vr-btn-main",
+          text: this.savingManualPat ? "Connecting..." : "Connect GitHub"
+        });
+        savePatBtn.disabled = this.savingManualPat;
+        savePatBtn.addEventListener("click", async () => {
+          if (!this.tempManualPat.trim()) {
+            new Notice("Paste your GitHub token first.");
+            return;
+          }
+          this.savingManualPat = true;
+          this.render();
+          try {
+            await this.host.saveManualTokenFromOnboarding(this.tempManualPat.trim());
+            this.tempManualPat = "";
+            await this.refreshReposForOnboarding(true);
+          } catch (err) {
+            new Notice(err instanceof Error ? err.message : String(err));
+          } finally {
+            this.savingManualPat = false;
+            this.render();
+          }
+        });
+
+        const pairBtn = footer.createEl("button", {
+          cls: "vr-btn",
+          text: "Pair from Laptop (QR)"
+        });
+        pairBtn.addEventListener("click", () => {
+          this.close();
+          this.host.openPairReceiveModal();
+        });
+
+        const newLinks = root.createDiv({ cls: "vr-autoclose-hint" });
+        newLinks.createSpan({ text: "New to GitHub?" });
+        const quickNew = newLinks.createDiv();
+        const signupBtn = quickNew.createEl("button", {
+          cls: "vr-link-btn",
+          text: "Create Account ↗"
+        });
+        signupBtn.addEventListener("click", () => window.open(GITHUB_SIGNUP_URL, "_blank"));
+        const repoNewBtn = quickNew.createEl("button", {
+          cls: "vr-link-btn",
+          text: "Create Private Repo ↗"
+        });
+        repoNewBtn.addEventListener("click", () =>
+          window.open(GITHUB_NEW_PRIVATE_REPO_URL, "_blank")
+        );
+        return;
+      }
+
+      // ─── Tab 2: OAuth App / GitHub App (Device Flow) ───
+      const box = root.createDiv({ cls: "vr-stage-box" });
+      box.createDiv({
+        cls: "vr-status-row",
+        text: this.host.hasEffectiveClientId()
+          ? "Sign in with 8-character code"
+          : "Personal OAuth / GitHub App Client ID"
       });
-      createRepoBtn.addEventListener("click", () =>
-        window.open(GITHUB_NEW_PRIVATE_REPO_URL, "_blank")
-      );
+
+      const formBtns = box.createDiv({ cls: "vr-inline-create" });
+      const oauthBtn = formBtns.createEl("button", {
+        cls: "vr-btn vr-btn-sm vr-btn-accent",
+        text: "1A. OAuth App Form ↗"
+      });
+      oauthBtn.addEventListener("click", () => {
+        window.open(GITHUB_OAUTH_APP_NEW_URL, "_blank");
+      });
+
+      const openPreBtn = formBtns.createEl("button", {
+        cls: "vr-btn vr-btn-sm",
+        text: "1B. Pre-filled GitHub App ↗"
+      });
+      openPreBtn.addEventListener("click", () => {
+        window.open(buildPrefilledGitHubAppUrl(this.tempAppSlug), "_blank");
+      });
+
+      const copyHomeBtn = formBtns.createEl("button", {
+        cls: "vr-btn vr-btn-sm",
+        text: "Copy https://obsidian.md"
+      });
+      copyHomeBtn.addEventListener("click", async () => {
+        try {
+          await navigator.clipboard.writeText(OBSIDIAN_HOMEPAGE_URL);
+          new Notice(`Copied ${OBSIDIAN_HOMEPAGE_URL}`);
+        } catch {
+          new Notice(OBSIDIAN_HOMEPAGE_URL);
+        }
+      });
+
+      const guide = box.createEl("details", { cls: "vr-details" });
+      if (!this.host.hasEffectiveClientId()) {
+        guide.setAttribute("open", "");
+      }
+      guide.createEl("summary", {
+        text: "What to fill in on GitHub (Name, URL, Checkboxes)"
+      });
+      const steps = guide.createEl("ol", { cls: "vr-guide-list" });
+      const addStep = (b: string, t: string) => {
+        const li = steps.createEl("li");
+        li.createEl("strong", { text: b });
+        li.createSpan({ text: ` ${t}` });
+      };
+      addStep("Application name:", "Any name you want (e.g. My Vault Relay).");
+      addStep("Homepage URL & Redirect URI:", "https://obsidian.md (leave Wildcard UNCHECKED ☐).");
+      addStep("☑ Enable Device Flow:", "CHECK THIS BOX (leave 'Expire tokens' UNCHECKED ☐).");
+      addStep("Register & Copy:", "Click Register → copy ONLY Client ID (Ov23li... or Iv23li...).");
+
+      box.createEl("label", {
+        cls: "vr-field-label",
+        text: "Client ID",
+        attr: { for: "vr-modal-client-id" }
+      });
+      const idInput = box.createEl("input", {
+        cls: "vr-pair-input",
+        attr: {
+          id: "vr-modal-client-id",
+          type: "text",
+          placeholder: "Ov23li... or Iv23li..."
+        }
+      });
+      idInput.value = this.tempClientId;
+
+      const slugLabel = box.createEl("label", {
+        cls: "vr-field-label",
+        text: "GitHub App Slug (only for Iv... apps)",
+        attr: { for: "vr-modal-app-slug" }
+      });
+      const slugInput = box.createEl("input", {
+        cls: "vr-pair-input",
+        attr: {
+          id: "vr-modal-app-slug",
+          type: "text",
+          placeholder: "vault-relay-xxxxx"
+        }
+      });
+      slugInput.value = this.tempAppSlug;
+
+      const syncSlugVisibility = () => {
+        const hideSlug = this.tempClientId.trim().startsWith("Ov");
+        slugLabel.style.display = hideSlug ? "none" : "";
+        slugInput.style.display = hideSlug ? "none" : "";
+      };
+      syncSlugVisibility();
+
+      slugInput.addEventListener("input", () => {
+        this.tempAppSlug = slugInput.value;
+      });
+      idInput.addEventListener("input", () => {
+        this.tempClientId = idInput.value;
+        syncSlugVisibility();
+      });
+
+      const footer = root.createDiv({ cls: "vr-footer" });
+      const saveAndLoginBtn = footer.createEl("button", {
+        cls: "vr-btn vr-btn-accent vr-btn-main",
+        text: this.startingFlow ? "Opening GitHub..." : "Sign in with GitHub"
+      });
+      saveAndLoginBtn.disabled = this.startingFlow;
+      saveAndLoginBtn.addEventListener("click", () => {
+        if (!this.tempClientId.trim()) {
+          new Notice("Paste your Ov23li... or Iv23li... Client ID first.");
+          return;
+        }
+        const cleanSlug = parseAppSlugInput(this.tempAppSlug);
+        this.host.saveClientIdFromOnboarding(this.tempClientId.trim(), cleanSlug);
+        void this.launchOneClickLogin();
+      });
+
+      const pairBtn = footer.createEl("button", {
+        cls: "vr-btn",
+        text: "Pair QR"
+      });
+      pairBtn.addEventListener("click", () => {
+        this.close();
+        this.host.openPairReceiveModal();
+      });
       return;
     }
 
@@ -559,7 +575,15 @@ export class SyncPulseModal extends Modal {
       });
 
       if (this.availableRepos.length > 0) {
-        const selectEl = box.createEl("select", { cls: "vr-pair-input" });
+        box.createEl("label", {
+          cls: "vr-field-label",
+          text: "Private Repository",
+          attr: { for: "vr-modal-repo-select" }
+        });
+        const selectEl = box.createEl("select", {
+          cls: "vr-pair-input",
+          attr: { id: "vr-modal-repo-select" }
+        });
         selectEl.createEl("option", { value: "", text: "Select a repository..." });
         for (const r of this.availableRepos) {
           selectEl.createEl("option", {
@@ -609,7 +633,7 @@ export class SyncPulseModal extends Modal {
 
       const newRepoBtn = actions.createEl("button", {
         cls: "vr-btn",
-        text: "+ New Repo ↗"
+        text: "+ New Private Repo ↗"
       });
       newRepoBtn.addEventListener("click", () => {
         window.open(GITHUB_NEW_PRIVATE_REPO_URL, "_blank");
@@ -721,16 +745,21 @@ export class SyncPulseModal extends Modal {
       });
     }
 
-    // ─── 3. Compact Changed File Feed ───
+    // ─── 3. Calm Changed File Feed (Clear Trash/Rename Notes) ───
     if (snap.changes.length > 0) {
       const list = root.createDiv({ cls: "vr-file-list" });
       for (const ch of snap.changes) {
         const row = list.createDiv({ cls: "vr-file-row" });
-        const sym = ch.kind === "pull" ? "↓" : ch.kind === "push" ? "↑" : "✕";
+        const sym = ch.kind === "pull" ? "↓" : ch.kind === "push" ? "↑" : "−";
         const badgeCls =
           ch.kind === "pull" ? "is-pull" : ch.kind === "push" ? "is-push" : "is-del";
         row.createSpan({ cls: `vr-file-badge ${badgeCls}`, text: sym });
         row.createSpan({ cls: "vr-file-path", text: ch.path });
+        if (ch.kind === "trash") {
+          row.createSpan({ cls: "vr-file-note", text: "in Trash" });
+        } else if (ch.kind === "delete-remote") {
+          row.createSpan({ cls: "vr-file-note", text: "removed" });
+        }
       }
     }
 
@@ -746,7 +775,7 @@ export class SyncPulseModal extends Modal {
         const row = owWrap.createDiv({ cls: "vr-overwrite-row" });
         row.createSpan({
           cls: "vr-overwrite-name",
-          text: rec.action === "deleted" ? `✕ ${rec.path}` : rec.path
+          text: rec.action === "deleted" ? `− ${rec.path}` : rec.path
         });
 
         const btns = row.createDiv({ cls: "vr-overwrite-btns" });

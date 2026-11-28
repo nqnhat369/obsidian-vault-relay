@@ -136,9 +136,15 @@ export class PairDeviceModal extends Modal {
       cls: "vr-qr-caption",
       text: "On your configured device, click Pair Another Device → Copy Pairing Code, then paste below:"
     });
+    box.createEl("label", {
+      cls: "vr-field-label",
+      text: "Pairing Code",
+      attr: { for: "vr-pair-code-input" }
+    });
     const input = box.createEl("input", {
       cls: "vr-pair-input",
       attr: {
+        id: "vr-pair-code-input",
         type: "password",
         placeholder: "obsidian://vault-relay-pair?d=...",
         autocomplete: "off"

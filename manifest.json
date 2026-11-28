@@ -1,9 +1,9 @@
 {
   "id": "vault-relay",
   "name": "Vault Relay",
-  "version": "3.2.1",
+  "version": "3.3.0",
   "minAppVersion": "1.5.0",
-  "description": "Zero-.git Obsidian to private GitHub sync. Self-owned 1-click GitHub App Device Flow or Single-Repo Token, auto-branch, public-repo lock, QR pairing, and 1-tap restore.",
+  "description": "Zero-.git Obsidian to private GitHub sync. 20s Quick Token or self-owned OAuth Device Flow, crisp Dark/Light UI, QR pairing, public-repo lock, and 1-tap restore.",
   "author": "alann5245-crypto",
   "authorUrl": "https://github.com/alann5245-crypto",
   "isDesktopOnly": false

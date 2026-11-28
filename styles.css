@@ -1,34 +1,40 @@
 /* ═══════════════════════════════════════════════════════════════════════════
-   Vault Relay v3.0 — Minimal Native Obsidian Design System
-   Palette: 100% Native Obsidian Theme Tokens (--interactive-accent, surfaces)
-   Accessibility: WCAG 2.2 AA :focus-visible, >=48px mobile targets,
-                  prefers-reduced-motion, Android safe-area-inset-bottom
+   Vault Relay v3.3 — High-Contrast Native Obsidian Design System (Light & Dark)
+   Palette: Native Obsidian Theme Tokens with dedicated Dark-Mode surface & text elevation
+   Accessibility: WCAG 2.2 AA (>=4.5:1 text contrast in .theme-light & .theme-dark),
+                  :focus-visible rings, >=48px mobile targets, prefers-reduced-motion
    ═══════════════════════════════════════════════════════════════════════════ */
 
-:root {
+:root,
+.theme-light {
   --vr-accent: var(--interactive-accent, #7c3aed);
   --vr-accent-hover: var(--interactive-accent-hover, #6d28d9);
+  --vr-accent-text: var(--text-accent, #6d28d9);
   --vr-on-accent: var(--text-on-accent, #ffffff);
-  --vr-accent-soft: color-mix(in srgb, var(--vr-accent) 13%, transparent);
-  --vr-accent-border: color-mix(in srgb, var(--vr-accent) 36%, transparent);
+  --vr-accent-soft: color-mix(in srgb, var(--vr-accent) 12%, transparent);
+  --vr-accent-border: color-mix(in srgb, var(--vr-accent) 34%, transparent);
 
   --vr-bg: var(--background-primary, #ffffff);
-  --vr-surface: var(--background-secondary, #f5f6f8);
+  --vr-surface: var(--background-secondary, #f6f7f9);
+  --vr-nested-bg: var(--background-primary, #ffffff);
+  --vr-btn-bg: var(--interactive-normal, #ffffff);
+  --vr-btn-hover: var(--interactive-hover, #f1f5f9);
+  --vr-input-bg: var(--background-modifier-form-field, #ffffff);
   --vr-hover: var(--background-modifier-hover, rgba(0, 0, 0, 0.05));
-  --vr-border: var(--background-modifier-border, #e2e8f0);
-  --vr-border-hover: var(--background-modifier-border-hover, #cbd5e1);
+  --vr-border: var(--background-modifier-border, #dce1e8);
+  --vr-border-strong: var(--background-modifier-border-hover, #b8c2d0);
 
   --vr-text: var(--text-normal, #0f172a);
-  --vr-muted: var(--text-muted, #64748b);
-  --vr-faint: var(--text-faint, #94a3b8);
+  --vr-muted: var(--text-muted, #475569);
+  --vr-faint: var(--text-faint, #64748b);
 
-  --vr-ok: var(--text-success, #10b981);
+  --vr-ok: var(--text-success, #059669);
   --vr-warn: var(--text-warning, #d97706);
   --vr-warn-soft: color-mix(in srgb, var(--vr-warn) 12%, transparent);
-  --vr-warn-border: color-mix(in srgb, var(--vr-warn) 36%, transparent);
+  --vr-warn-border: color-mix(in srgb, var(--vr-warn) 38%, transparent);
 
   --vr-err: var(--text-error, #dc2626);
-  --vr-err-soft: color-mix(in srgb, var(--vr-err) 12%, transparent);
+  --vr-err-soft: color-mix(in srgb, var(--vr-err) 11%, transparent);
   --vr-err-border: color-mix(in srgb, var(--vr-err) 38%, transparent);
 
   --vr-r-sm: 6px;
@@ -36,6 +42,32 @@
   --vr-r-lg: 14px;
   --vr-r-pill: 999px;
   --vr-t: 150ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.theme-dark {
+  --vr-accent-text: var(--text-accent, #b494ff);
+  --vr-accent-soft: color-mix(in srgb, var(--vr-accent-text) 18%, transparent);
+  --vr-accent-border: color-mix(in srgb, var(--vr-accent-text) 46%, transparent);
+
+  --vr-surface: color-mix(in srgb, var(--background-secondary, #262626) 88%, #ffffff 12%);
+  --vr-nested-bg: color-mix(in srgb, var(--background-primary, #1e1e1e) 92%, #000000 8%);
+  --vr-btn-bg: color-mix(in srgb, var(--interactive-normal, #2a2a2a) 84%, #ffffff 16%);
+  --vr-btn-hover: color-mix(in srgb, var(--interactive-hover, #343434) 80%, #ffffff 20%);
+  --vr-input-bg: var(--background-modifier-form-field, rgba(0, 0, 0, 0.32));
+  --vr-border: color-mix(in srgb, var(--background-modifier-border, #363636) 72%, #ffffff 28%);
+  --vr-border-strong: color-mix(in srgb, var(--background-modifier-border-hover, #4a4a4a) 62%, #ffffff 38%);
+
+  --vr-muted: color-mix(in srgb, var(--text-normal, #e5e7eb) 74%, var(--text-muted, #9ca3af) 26%);
+  --vr-faint: color-mix(in srgb, var(--text-normal, #e5e7eb) 56%, var(--text-faint, #6b7280) 44%);
+
+  --vr-ok: var(--text-success, #34d399);
+  --vr-warn: var(--text-warning, #fbbf24);
+  --vr-warn-soft: color-mix(in srgb, var(--vr-warn) 16%, transparent);
+  --vr-warn-border: color-mix(in srgb, var(--vr-warn) 44%, transparent);
+
+  --vr-err: var(--text-error, #f87171);
+  --vr-err-soft: color-mix(in srgb, var(--vr-err) 16%, transparent);
+  --vr-err-border: color-mix(in srgb, var(--vr-err) 46%, transparent);
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -56,7 +88,7 @@
 .vr-settings summary:focus-visible,
 .vr-settings a:focus-visible,
 .vr-statusbar-pill:focus-visible {
-  outline: 2px solid var(--vr-accent) !important;
+  outline: 2px solid var(--vr-accent-text) !important;
   outline-offset: 2px;
 }
 
@@ -93,7 +125,7 @@
   width: 6px;
   height: 6px;
   border-radius: 50%;
-  background: var(--vr-accent);
+  background: var(--vr-accent-text);
   flex-shrink: 0;
 }
 
@@ -112,7 +144,7 @@
 
 /* ─── Modals (Sync & QR Pairing) ─── */
 .modal.vr-sync-dialog {
-  width: min(460px, 94vw);
+  width: min(468px, 94vw);
   padding: 18px 20px calc(18px + env(safe-area-inset-bottom, 0px));
   border-radius: var(--vr-r-lg);
 }
@@ -163,7 +195,7 @@
 .vr-node-pill.is-active {
   background: var(--vr-accent-soft);
   border-color: var(--vr-accent-border);
-  color: var(--vr-accent);
+  color: var(--vr-accent-text);
 }
 
 .vr-node-pill .vr-mono {
@@ -183,7 +215,7 @@
 }
 
 .vr-link-icon.is-spinning svg {
-  color: var(--vr-accent);
+  color: var(--vr-accent-text);
   animation: vr-spin 1s linear infinite;
 }
 
@@ -194,7 +226,7 @@
   gap: 6px;
   padding: 4px;
   border-radius: var(--vr-r-md);
-  background: var(--vr-bg);
+  background: var(--vr-nested-bg);
   border: 1px solid var(--vr-border);
 }
 
@@ -216,7 +248,7 @@
 
 .vr-seg-btn.is-active {
   background: var(--vr-accent-soft);
-  color: var(--vr-accent);
+  color: var(--vr-accent-text);
   border-color: var(--vr-accent-border);
 }
 
@@ -234,8 +266,8 @@
   border-radius: var(--vr-r-md);
   background: var(--vr-warn-soft);
   border: 1px solid var(--vr-warn-border);
-  font-size: 0.79rem;
-  line-height: 1.45;
+  font-size: 0.8rem;
+  line-height: 1.48;
   color: var(--vr-text);
 }
 
@@ -265,8 +297,8 @@
 }
 
 .vr-danger-desc {
-  font-size: 0.8rem;
-  line-height: 1.45;
+  font-size: 0.81rem;
+  line-height: 1.48;
   color: var(--vr-text);
 }
 
@@ -278,7 +310,7 @@
   gap: 8px;
   padding: 14px;
   border-radius: var(--vr-r-md);
-  background: var(--vr-bg);
+  background: var(--vr-nested-bg);
   border: 1px solid var(--vr-accent-border);
   text-align: center;
 }
@@ -288,13 +320,13 @@
   font-size: 1.45rem;
   font-weight: 800;
   letter-spacing: 0.12em;
-  color: var(--vr-accent);
+  color: var(--vr-accent-text);
   padding: 6px 14px;
   border-radius: var(--vr-r-sm);
   background: var(--vr-accent-soft);
 }
 
-/* QR Pairing Card */
+/* QR Pairing Card & Labeled Form Fields */
 .vr-qr-wrap {
   display: flex;
   flex-direction: column;
@@ -311,10 +343,21 @@
 }
 
 .vr-qr-caption {
-  font-size: 0.78rem;
+  font-size: 0.8rem;
   color: var(--vr-muted);
+  line-height: 1.45;
+}
+
+.vr-qr-wrap .vr-qr-caption {
   text-align: center;
-  line-height: 1.4;
+}
+
+.vr-field-label {
+  display: block;
+  font-size: 0.77rem;
+  font-weight: 600;
+  color: var(--vr-text);
+  margin-bottom: -3px;
 }
 
 .vr-pair-input {
@@ -322,19 +365,23 @@
   min-height: 38px;
   padding: 6px 10px;
   border-radius: var(--vr-r-sm);
-  border: 1px solid var(--vr-border);
-  background: var(--vr-bg);
+  border: 1px solid var(--vr-border-strong);
+  background: var(--vr-input-bg);
   color: var(--vr-text);
   font-family: var(--font-monospace);
-  font-size: 0.8rem;
+  font-size: 0.81rem;
+}
+
+.vr-pair-input::placeholder {
+  color: var(--vr-faint);
 }
 
 /* 3-Stage Minimal Track */
 .vr-stage-box {
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  padding: 12px 14px;
+  gap: 9px;
+  padding: 13px 14px;
   border-radius: var(--vr-r-md);
   background: var(--vr-surface);
   border: 1px solid var(--vr-border);
@@ -354,7 +401,7 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  font-size: 0.73rem;
+  font-size: 0.74rem;
   font-weight: 600;
   color: var(--vr-faint);
 }
@@ -370,7 +417,7 @@
 }
 
 .vr-stage-step.is-current {
-  color: var(--vr-accent);
+  color: var(--vr-accent-text);
 }
 
 .vr-step-dot {
@@ -381,7 +428,7 @@
 }
 
 .vr-track {
-  height: 3px;
+  height: 4px;
   width: 100%;
   border-radius: var(--vr-r-pill);
   background: var(--vr-border);
@@ -401,7 +448,7 @@
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  font-size: 0.84rem;
+  font-size: 0.85rem;
   font-weight: 600;
   color: var(--vr-text);
 }
@@ -431,6 +478,7 @@
   padding: 5px 8px;
   border-radius: var(--vr-r-sm);
   background: var(--vr-surface);
+  border: 1px solid var(--vr-border);
   font-family: var(--font-monospace);
   font-size: 0.77rem;
 }
@@ -447,7 +495,7 @@
 }
 
 .vr-file-badge.is-push {
-  color: var(--vr-accent);
+  color: var(--vr-accent-text);
 }
 
 .vr-file-badge.is-del {
@@ -459,6 +507,14 @@
   text-overflow: ellipsis;
   white-space: nowrap;
   color: var(--vr-text);
+  flex: 1;
+}
+
+.vr-file-note {
+  font-family: var(--font-interface);
+  font-size: 0.71rem;
+  color: var(--vr-muted);
+  flex-shrink: 0;
 }
 
 /* Restore Strip */
@@ -469,7 +525,7 @@
 }
 
 .vr-overwrite-label {
-  font-size: 0.75rem;
+  font-size: 0.76rem;
   font-weight: 600;
   color: var(--vr-warn);
 }
@@ -526,8 +582,8 @@
   font-size: 0.84rem;
   font-weight: 600;
   cursor: pointer;
-  border: 1px solid var(--vr-border);
-  background: var(--vr-surface);
+  border: 1px solid var(--vr-border-strong);
+  background: var(--vr-btn-bg);
   color: var(--vr-text);
   white-space: nowrap;
   transition: background var(--vr-t), border-color var(--vr-t), opacity var(--vr-t);
@@ -541,7 +597,7 @@
 .vr-btn-sm {
   min-height: 32px;
   padding: 0 10px;
-  font-size: 0.77rem;
+  font-size: 0.78rem;
   border-radius: var(--vr-r-sm);
 }
 
@@ -551,8 +607,8 @@
 }
 
 .vr-btn:hover:not(:disabled) {
-  background: var(--vr-hover);
-  border-color: var(--vr-border-hover);
+  background: var(--vr-btn-hover);
+  border-color: var(--vr-accent-border);
 }
 
 .vr-btn:disabled {
@@ -575,36 +631,45 @@
   align-items: center;
   justify-content: space-between;
   gap: 8px;
+  flex-wrap: wrap;
 }
 
 .vr-footer .vr-btn-main {
   flex: 1;
+  min-width: 140px;
 }
 
 .vr-autoclose-hint {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  font-size: 0.76rem;
+  font-size: 0.77rem;
   color: var(--vr-muted);
   padding: 0 2px;
+  gap: 8px;
+  flex-wrap: wrap;
 }
 
 .vr-link-btn {
   background: none;
   border: none;
   padding: 2px 6px;
-  color: var(--vr-accent);
-  font-size: 0.76rem;
+  color: var(--vr-accent-text);
+  font-size: 0.78rem;
   font-weight: 600;
   cursor: pointer;
 }
 
-/* ─── Settings Tab ─── */
+.vr-link-btn:hover {
+  text-decoration: underline;
+}
+
+/* ─── Settings Tab (Crisp Light & Dark Hierarchy) ─── */
 .vr-settings {
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 16px;
+  color: var(--vr-text);
 }
 
 .vr-card,
@@ -612,10 +677,18 @@
   border-radius: var(--vr-r-lg);
   background: var(--vr-surface);
   border: 1px solid var(--vr-border);
-  padding: 14px 16px;
+  padding: 15px 17px;
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 10px;
+}
+
+.vr-card .vr-details,
+.vr-stage-box .vr-details {
+  background: var(--vr-nested-bg);
+  border-color: var(--vr-border-strong);
+  border-radius: var(--vr-r-md);
+  padding: 11px 13px;
 }
 
 .vr-card-head {
@@ -623,31 +696,35 @@
   align-items: center;
   justify-content: space-between;
   gap: 8px;
+  flex-wrap: wrap;
 }
 
 .vr-card-title {
   display: inline-flex;
   align-items: center;
   gap: 7px;
-  font-size: 0.92rem;
+  font-size: 0.95rem;
   font-weight: 700;
+  color: var(--vr-text);
   margin: 0;
 }
 
 .vr-tag {
-  font-size: 0.72rem;
+  font-size: 0.73rem;
   font-weight: 600;
-  padding: 2px 8px;
+  padding: 2px 9px;
   border-radius: var(--vr-r-pill);
   background: var(--vr-accent-soft);
-  color: var(--vr-accent);
+  color: var(--vr-accent-text);
   border: 1px solid var(--vr-accent-border);
 }
 
 .vr-card .setting-item,
 .vr-details .setting-item {
   border-top: 1px solid var(--vr-border);
-  padding: 11px 0 3px;
+  padding: 12px 0 4px;
+  gap: 10px;
+  flex-wrap: wrap;
 }
 
 .vr-card .setting-item:first-of-type {
@@ -655,9 +732,46 @@
   padding-top: 4px;
 }
 
+.vr-card .setting-item-name,
+.vr-details .setting-item-name {
+  color: var(--vr-text);
+  font-weight: 600;
+}
+
+.vr-card .setting-item-description,
+.vr-details .setting-item-description {
+  color: var(--vr-muted);
+  font-size: 0.8rem;
+  line-height: 1.45;
+}
+
+.vr-card .setting-item-info,
+.vr-details .setting-item-info {
+  flex: 1 1 210px;
+  min-width: 180px;
+}
+
+.vr-card .setting-item-control,
+.vr-details .setting-item-control {
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.vr-card input[type="text"],
+.vr-card input[type="password"],
+.vr-card select.dropdown,
+.vr-details input[type="text"],
+.vr-details input[type="password"],
+.vr-details select.dropdown {
+  background: var(--vr-input-bg);
+  border: 1px solid var(--vr-border-strong);
+  color: var(--vr-text);
+  min-width: 190px;
+}
+
 .vr-details summary {
   cursor: pointer;
-  font-size: 0.88rem;
+  font-size: 0.86rem;
   font-weight: 600;
   color: var(--vr-text);
   min-height: 32px;
@@ -671,13 +785,13 @@
 
 .vr-guide-list {
   margin: 6px 0 2px;
-  padding-left: 18px;
-  font-size: 0.81rem;
-  line-height: 1.5;
+  padding-left: 19px;
+  font-size: 0.82rem;
+  line-height: 1.56;
   color: var(--vr-muted);
   display: flex;
   flex-direction: column;
-  gap: 5px;
+  gap: 6px;
 }
 
 .vr-guide-list strong {
@@ -698,11 +812,13 @@
 }
 
 .vr-health {
-  padding: 9px 12px;
+  padding: 10px 12px;
   border-radius: var(--vr-r-md);
-  font-size: 0.81rem;
-  border: 1px solid var(--vr-border);
-  background: var(--vr-bg);
+  font-size: 0.82rem;
+  font-weight: 500;
+  border: 1px solid var(--vr-border-strong);
+  background: var(--vr-nested-bg);
+  color: var(--vr-text);
 }
 
 .vr-health.is-ok {
@@ -717,8 +833,8 @@
 }
 
 .vr-disclaimer-note {
-  font-size: 0.74rem;
-  line-height: 1.45;
+  font-size: 0.76rem;
+  line-height: 1.48;
   color: var(--vr-muted);
   padding: 4px 2px;
 }

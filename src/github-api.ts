@@ -12,6 +12,8 @@ export const GITHUB_SIGNUP_URL = "https://github.com/signup";
 export const GITHUB_NEW_PRIVATE_REPO_URL =
   "https://github.com/new?visibility=private&name=my-obsidian-vault";
 export const FINE_GRAINED_PAT_URL = "https://github.com/settings/personal-access-tokens/new";
+export const CLASSIC_ONE_CLICK_TOKEN_URL =
+  "https://github.com/settings/tokens/new?description=Obsidian+Vault+Relay&scopes=repo";
 
 let cacheBustSeq = 0;
 
@@ -558,7 +560,10 @@ export class GitHubRelayClient {
           body: bodyObj !== undefined ? JSON.stringify(bodyObj) : undefined
         });
       } catch {
-        throw new VaultRelayError("offline", "Offline — waiting for connection");
+        throw new VaultRelayError(
+          "offline",
+          "Connection paused (progress saved) — tap Sync Now to resume"
+        );
       }
 
       if (res.status === 401) {
@@ -601,7 +606,13 @@ export class GitHubRelayClient {
         if (remaining === "0") {
           throw new VaultRelayError("rate-limit", "GitHub hourly limit reached — try again shortly", 403);
         }
-        throw new VaultRelayError("forbidden", "App or token lacks 'Contents: Read and write' access", 403);
+        throw new VaultRelayError(
+          "forbidden",
+          method === "GET"
+            ? "Access denied — grant 'Contents: Read and write' for this repository on GitHub"
+            : "Write access denied (Read-only token) — set 'Contents: Read and write' on GitHub",
+          403
+        );
       }
 
       return res;

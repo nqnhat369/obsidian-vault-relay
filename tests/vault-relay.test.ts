@@ -908,4 +908,75 @@ describe("Vault Relay v3.0 — Auto-Branch, Public Repo Gate & Active-Node Sync"
     assert.equal(snap.pushedCount, 1);
     assert.equal(server.getRemoteText("ExistingLocal.md"), "Never trash me on an empty remote repo!");
   });
+
+  it("reports clear Read-only token guidance on 403 Push and calm saved-progress notice on mobile sleep", async () => {
+    const server = new FakeGitHubServer();
+    await server.putRemoteText("CloudNote.md", "Pull succeeds");
+
+    const readOnlyTransport = async (req: HttpRequestOptions): Promise<HttpResponseResult> => {
+      if (req.method !== "GET") {
+        return {
+          status: 403,
+          headers: { "x-ratelimit-remaining": "4999" },
+          text: '{"message":"Resource not accessible by personal access token"}',
+          json: { message: "Resource not accessible by personal access token" }
+        };
+      }
+      return server.transport(req);
+    };
+
+    const vault = new MemoryVault();
+    vault.putText("LocalDraft.md", "Needs write permission");
+    const data = createFreshData();
+    const roClient = new GitHubRelayClient({
+      owner: "alann",
+      repo: "vault",
+      branch: "main",
+      pat: "github_pat_readonly",
+      transport: readOnlyTransport
+    });
+
+    await assert.rejects(
+      () =>
+        runThreeStepSync({
+          data,
+          device: createDefaultDeviceConfig(true),
+          vault,
+          client: roClient,
+          saveData: async () => {}
+        }),
+      (err: unknown) =>
+        err instanceof VaultRelayError &&
+        err.kind === "forbidden" &&
+        err.message.includes("Read-only token")
+    );
+
+    // Pull checkpoint was already saved before Push failed!
+    assert.equal(vault.getText("CloudNote.md"), "Pull succeeds");
+
+    // Simulate mobile screen sleep dropping connection mid-upload
+    server.failAfterUploads = 0;
+    const offlineClient = new GitHubRelayClient({
+      owner: "alann",
+      repo: "vault",
+      branch: "main",
+      pat: "ghp_valid",
+      transport: server.transport
+    });
+
+    await assert.rejects(
+      () =>
+        runThreeStepSync({
+          data,
+          device: createDefaultDeviceConfig(true),
+          vault,
+          client: offlineClient,
+          saveData: async () => {}
+        }),
+      (err: unknown) =>
+        err instanceof VaultRelayError &&
+        err.kind === "offline" &&
+        err.message.includes("progress saved")
+    );
+  });
 });

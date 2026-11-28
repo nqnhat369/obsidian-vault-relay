@@ -20,15 +20,13 @@ jobs:
       - run: npm ci
       - run: npm test
       - run: npm run build
-      - name: Package zip and create GitHub Release with Obsidian plugin assets
+      - name: Package flat mobile-safe vault-relay.zip and create GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
         run: |
-          mkdir -p vault-relay
-          cp main.js manifest.json styles.css versions.json README.md LICENSE DISCLAIMER.md vault-relay/
-          zip -r "vault-relay-$TAG.zip" vault-relay
+          zip -j "vault-relay.zip" main.js manifest.json styles.css versions.json README.md LICENSE DISCLAIMER.md
           gh release create "$TAG" \
-            main.js manifest.json styles.css "vault-relay-$TAG.zip" \
+            main.js manifest.json styles.css "vault-relay.zip" \
             --title "Vault Relay $TAG" \
             --generate-notes
