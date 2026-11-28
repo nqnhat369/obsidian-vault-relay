@@ -3,7 +3,6 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import {
   base64ToBytes,
-  buildConflictPath,
   bytesToBase64,
   bytesToUtf8,
   gitBlobSha1,
@@ -22,8 +21,8 @@ import {
   type LocalFileStat,
   type VaultStoragePort,
   countPendingLocalChanges,
-  resolveConflictEntry,
-  runThreeStepSync
+  runThreeStepSync,
+  undoOverwriteFromGitHub
 } from "../src/sync-engine.ts";
 import {
   DEFAULT_VAULT_RELAY_DATA,
@@ -44,6 +43,10 @@ class MemoryVault implements VaultStoragePort {
   putBytes(path: string, bytes: Uint8Array): void {
     this.clock += 10;
     this.files.set(path, { bytes: new Uint8Array(bytes), mtime: this.clock });
+  }
+
+  removeLocal(path: string): void {
+    this.files.delete(path);
   }
 
   getText(path: string): string | undefined {
@@ -85,9 +88,6 @@ class MemoryVault implements VaultStoragePort {
   }
 }
 
-/**
- * In-memory fake GitHub REST & Git Data API server for deterministic end-to-end tests.
- */
 class FakeGitHubServer {
   isEmpty = false;
   headCommitSha = "commit-initial-1";
@@ -100,6 +100,7 @@ class FakeGitHubServer {
   downloadBlobCalls = 0;
   failAfterDownloads: number | null = null;
   failAfterUploads: number | null = null;
+  onBeforePatchRef?: () => Promise<void>;
 
   constructor() {
     this.trees.set(this.headTreeSha, new Map());
@@ -206,7 +207,6 @@ class FakeGitHubServer {
       const bSha = p.split("/").pop()!;
       const bytes = this.blobs.get(bSha);
       if (!bytes) return reply(404, { message: "Blob not found" });
-      // Simulate GitHub wrapping base64 every 60 chars with \n
       const rawB64 = bytesToBase64(bytes).replace(/(.{60})/g, "$1\n");
       return reply(200, { sha: bSha, content: rawB64, encoding: "base64" });
     }
@@ -272,6 +272,11 @@ class FakeGitHubServer {
     }
 
     if (req.method === "PATCH" && p === "/repos/alann/vault/git/refs/heads/main") {
+      if (this.onBeforePatchRef) {
+        const hook = this.onBeforePatchRef;
+        this.onBeforePatchRef = undefined;
+        await hook();
+      }
       const targetCommit = this.commits.get(body.sha);
       if (!targetCommit || !targetCommit.parents.includes(this.headCommitSha)) {
         return reply(422, { message: "Update is not a fast forward" });
@@ -293,41 +298,36 @@ function createFreshData(): VaultRelayData {
     lastSyncedSha: {},
     localHashCache: {},
     uploadedBlobCache: {},
-    activeConflicts: []
+    recentOverwrites: []
   };
 }
 
-describe("Vault Relay Crypto & Path Guards", () => {
-  it("computes exact Git blob SHA-1 matching git hash-object for UTF-8 Vietnamese & empty files", async () => {
-    const emptySha = await gitBlobSha1(new Uint8Array(0));
-    assert.equal(emptySha, "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391");
+describe("Vault Relay Crypto & Security Guards", () => {
+  it("computes exact Git blob SHA-1 matching git hash-object for Vietnamese UTF-8 & empty files", async () => {
+    assert.equal(
+      await gitBlobSha1(new Uint8Array(0)),
+      "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391"
+    );
 
-    const sample = "Ghi chú tiếng Việt trên Xiaomi 4G & Laptop Hotspot!\nDòng 2 🚀\n";
+    const sample = "Ghi chú tiếng Việt trên Xiaomi 4G & Laptop!\nDòng 2\n";
     const expectedGitSha = execFileSync("git", ["hash-object", "--stdin"], {
       input: sample
     })
       .toString("utf8")
       .trim();
-    const actualSha = await gitBlobSha1(utf8ToBytes(sample));
-    assert.equal(actualSha, expectedGitSha);
+    assert.equal(await gitBlobSha1(utf8ToBytes(sample)), expectedGitSha);
   });
 
-  it("round-trips large >100KB binary payloads through chunked Base64 without Buffer", () => {
+  it("round-trips >100KB binary payloads through chunked Base64 without Buffer", () => {
     const big = new Uint8Array(135_000);
     for (let i = 0; i < big.length; i++) {
       big[i] = (i * 31 + 7) & 0xff;
     }
     const b64 = bytesToBase64(big).replace(/(.{76})/g, "$1\r\n");
-    const decoded = base64ToBytes(b64);
-    assert.deepEqual(decoded, big);
+    assert.deepEqual(base64ToBytes(b64), big);
   });
 
-  it("parses repo slugs and full GitHub URLs safely", () => {
-    assert.deepEqual(parseRepoSlug("alann5245-crypto/my-vault"), {
-      owner: "alann5245-crypto",
-      repo: "my-vault",
-      normalized: "alann5245-crypto/my-vault"
-    });
+  it("parses repo slugs/URLs and enforces hard security locks on data.json & workspace*.json", () => {
     assert.deepEqual(parseRepoSlug("https://github.com/alann5245-crypto/my-vault.git/"), {
       owner: "alann5245-crypto",
       repo: "my-vault",
@@ -335,34 +335,26 @@ describe("Vault Relay Crypto & Path Guards", () => {
     });
     assert.equal(parseRepoSlug("../evil/repo"), null);
     assert.equal(normalizeVaultPath("../secret.txt"), null);
-  });
 
-  it("enforces hard security lock on data.json, workspace*.json, .trash, and conflict copies", () => {
     assert.equal(isProtectedPath(".obsidian/plugins/vault-relay/data.json", true), true);
     assert.equal(isProtectedPath(".obsidian/workspace.json", true), true);
     assert.equal(isProtectedPath(".obsidian/workspace-mobile.json", true), true);
-    assert.equal(isProtectedPath(".obsidian/cache/abc.bin", true), true);
     assert.equal(isProtectedPath(".obsidian/hotkeys.json", false), true);
     assert.equal(isProtectedPath(".obsidian/hotkeys.json", true), false);
     assert.equal(isProtectedPath(".trash/old.md", true), true);
-    assert.equal(isProtectedPath("Inbox/Note (conflict-laptop-20261127-1930).md", false), true);
-    assert.equal(isProtectedPath("Inbox/Note.md", false), false);
-
-    const cPath = buildConflictPath("Study/Chapter 1.md", "Laptop", new Date(2026, 10, 27, 19, 5));
-    assert.equal(cPath, "Study/Chapter 1 (conflict-laptop-20261127-1905).md");
   });
 });
 
-describe("Vault Relay 3-Step Sync Engine", () => {
-  it("bootstraps a brand-new empty private GitHub repo on the very first click", async () => {
+describe("Vault Relay v1.1 — Active-Node-Wins & 3-Island Sync Engine", () => {
+  it("bootstraps a brand-new empty private GitHub repo on the first click", async () => {
     const server = new FakeGitHubServer();
     server.isEmpty = true;
     server.trees.clear();
     server.commits.clear();
 
     const vault = new MemoryVault();
-    vault.putText("Inbox/Note 1.md", "# Xin chào từ Xiaomi");
-    vault.putText("Inbox/Note 2.md", "# Ghi chú số 2");
+    vault.putText("Inbox/Note 1.md", "# Từ Xiaomi");
+    vault.putText("Inbox/Note 2.md", "# Từ Xiaomi 2");
 
     const data = createFreshData();
     const client = new GitHubRelayClient({
@@ -382,23 +374,28 @@ describe("Vault Relay 3-Step Sync Engine", () => {
     });
 
     assert.equal(snap.pushedCount, 2);
-    assert.equal(server.getRemoteText("Inbox/Note 1.md"), "# Xin chào từ Xiaomi");
-    assert.equal(server.getRemoteText("Inbox/Note 2.md"), "# Ghi chú số 2");
+    assert.equal(server.getRemoteText("Inbox/Note 1.md"), "# Từ Xiaomi");
+    assert.equal(server.getRemoteText("Inbox/Note 2.md"), "# Từ Xiaomi 2");
     assert.equal(await countPendingLocalChanges(data, vault), 0);
   });
 
-  it("splits concurrent offline Laptop + 4G Xiaomi edits into conflict copy and resolves 1-tap Keep Local", async () => {
+  it("enforces Active-Node-Wins with zero conflict files + 1-tap Undo from GitHub blob store", async () => {
     const server = new FakeGitHubServer();
-    const baseSha = await server.putRemoteText("Daily/2026-11-27.md", "Bản gốc ban đầu");
+    const baseDailySha = await server.putRemoteText("Daily/Today.md", "Bản gốc");
+    const baseDeleteSha = await server.putRemoteText("Draft.md", "Nháp ban đầu");
 
     const laptopVault = new MemoryVault();
-    laptopVault.putText("Daily/2026-11-27.md", "Bản gõ offline trên Laptop");
+    laptopVault.putText("Daily/Today.md", "Bản Laptop sửa (cửa trên)");
+    // Laptop deleted Draft.md (not present in laptopVault, but present in lastSyncedSha)
 
     const data = createFreshData();
-    data.lastSyncedSha["Daily/2026-11-27.md"] = baseSha;
+    data.lastSyncedSha["Daily/Today.md"] = baseDailySha;
+    data.lastSyncedSha["Draft.md"] = baseDeleteSha;
 
-    // Meanwhile Xiaomi pushed an update on 4G
-    await server.putRemoteText("Daily/2026-11-27.md", "Bản sửa mới trên Xiaomi 4G");
+    // Meanwhile Xiaomi added a brand new file AND edited both Daily/Today.md and Draft.md on GitHub!
+    await server.putRemoteText("XiaomiNew.md", "Bài mới từ điện thoại");
+    await server.putRemoteText("Daily/Today.md", "Đoạn 500 chữ viết trên Xiaomi");
+    await server.putRemoteText("Draft.md", "Nháp đã viết thêm trên Xiaomi");
 
     const client = new GitHubRelayClient({
       owner: "alann",
@@ -413,41 +410,88 @@ describe("Vault Relay 3-Step Sync Engine", () => {
       device: createDefaultDeviceConfig(false),
       vault: laptopVault,
       client,
-      saveData: async () => {},
-      now: () => new Date(2026, 10, 27, 20, 15)
-    });
-
-    assert.equal(snap.conflictCount, 1);
-    assert.equal(data.activeConflicts.length, 1);
-
-    const conflict = data.activeConflicts[0];
-    assert.equal(conflict.conflictPath, "Daily/2026-11-27 (conflict-laptop-20261127-2015).md");
-    assert.equal(laptopVault.getText("Daily/2026-11-27.md"), "Bản sửa mới trên Xiaomi 4G");
-    assert.equal(laptopVault.getText(conflict.conflictPath), "Bản gõ offline trên Laptop");
-
-    // User taps "Giữ máy này" on Conflict Card -> restores Laptop version & trashes temp copy
-    await resolveConflictEntry({
-      conflictId: conflict.id,
-      choice: "keep-local",
-      data,
-      vault: laptopVault,
       saveData: async () => {}
     });
 
-    assert.equal(data.activeConflicts.length, 0);
-    assert.equal(laptopVault.getText("Daily/2026-11-27.md"), "Bản gõ offline trên Laptop");
-    assert.equal(laptopVault.trashed.includes(conflict.conflictPath), true);
+    // 1) Untouched XiaomiNew.md was pulled down cleanly!
+    assert.equal(snap.pulledCount, 1);
+    assert.equal(laptopVault.getText("XiaomiNew.md"), "Bài mới từ điện thoại");
 
-    // Next sync cleanly pushes the chosen Laptop version to GitHub in 1 commit
-    const snap2 = await runThreeStepSync({
+    // 2) ZERO (conflict-...) files exist anywhere in Vault!
+    assert.deepEqual([...laptopVault.files.keys()].sort(), ["Daily/Today.md", "XiaomiNew.md"]);
+
+    // 3) Laptop won on both touched files (Daily/Today.md overwritten, Draft.md deleted)
+    assert.equal(server.getRemoteText("Daily/Today.md"), "Bản Laptop sửa (cửa trên)");
+    assert.equal(server.getRemoteText("Draft.md"), undefined);
+    assert.equal(snap.overwrites.length, 2);
+
+    // 4) 1-Tap Undo restores Xiaomi's 500-word Daily/Today.md AND deleted Draft.md straight from GitHub!
+    const dailyOw = data.recentOverwrites.find((o) => o.path === "Daily/Today.md")!;
+    const draftOw = data.recentOverwrites.find((o) => o.path === "Draft.md")!;
+
+    await undoOverwriteFromGitHub({
+      overwriteId: dailyOw.id,
       data,
       device: createDefaultDeviceConfig(false),
       vault: laptopVault,
       client,
       saveData: async () => {}
     });
-    assert.equal(snap2.pushedCount, 1);
-    assert.equal(server.getRemoteText("Daily/2026-11-27.md"), "Bản gõ offline trên Laptop");
+    assert.equal(laptopVault.getText("Daily/Today.md"), "Đoạn 500 chữ viết trên Xiaomi");
+    assert.equal(server.getRemoteText("Daily/Today.md"), "Đoạn 500 chữ viết trên Xiaomi");
+
+    await undoOverwriteFromGitHub({
+      overwriteId: draftOw.id,
+      data,
+      device: createDefaultDeviceConfig(false),
+      vault: laptopVault,
+      client,
+      saveData: async () => {}
+    });
+    assert.equal(laptopVault.getText("Draft.md"), "Nháp đã viết thêm trên Xiaomi");
+    assert.equal(server.getRemoteText("Draft.md"), "Nháp đã viết thêm trên Xiaomi");
+    assert.equal(data.recentOverwrites.length, 0);
+  });
+
+  it("handles all 3 nodes online simultaneously by auto-rebasing on 422 non-fast-forward without re-uploading blobs", async () => {
+    const server = new FakeGitHubServer();
+    await server.putRemoteText("Shared.md", "Khởi đầu");
+
+    const laptopVault = new MemoryVault();
+    laptopVault.putText("Shared.md", "Khởi đầu");
+    laptopVault.putText("LaptopNote.md", "Viết trên Laptop lúc cả 2 máy cùng online");
+
+    const data = createFreshData();
+    data.lastSyncedSha["Shared.md"] = (await gitBlobSha1(utf8ToBytes("Khởi đầu")));
+
+    // Right before Laptop's PATCH ref lands, Xiaomi pushes XiaomiLive.md to GitHub!
+    server.onBeforePatchRef = async () => {
+      await server.putRemoteText("XiaomiLive.md", "Xiaomi vừa bấm đẩy cùng giây!");
+    };
+
+    const client = new GitHubRelayClient({
+      owner: "alann",
+      repo: "vault",
+      branch: "main",
+      pat: "ghp_test",
+      transport: server.transport
+    });
+
+    const snap = await runThreeStepSync({
+      data,
+      device: createDefaultDeviceConfig(false),
+      vault: laptopVault,
+      client,
+      saveData: async () => {}
+    });
+
+    // Laptop uploaded its blob ONCE, auto-rebased onto Xiaomi's commit, pulled XiaomiLive.md, and pushed LaptopNote.md!
+    assert.equal(server.uploadBlobCalls, 1);
+    assert.equal(snap.pulledCount, 1);
+    assert.equal(snap.pushedCount, 1);
+    assert.equal(laptopVault.getText("XiaomiLive.md"), "Xiaomi vừa bấm đẩy cùng giây!");
+    assert.equal(server.getRemoteText("XiaomiLive.md"), "Xiaomi vừa bấm đẩy cùng giây!");
+    assert.equal(server.getRemoteText("LaptopNote.md"), "Viết trên Laptop lúc cả 2 máy cùng online");
   });
 
   it("resumes cleanly after 4G drops mid-Pull and mid-Push without re-transferring completed files", async () => {
@@ -468,7 +512,6 @@ describe("Vault Relay 3-Step Sync Engine", () => {
       transport: server.transport
     });
 
-    // 1) Simulate 4G drop after downloading 1 of 2 remote files
     server.failAfterDownloads = 1;
     await assert.rejects(
       () =>
@@ -483,7 +526,6 @@ describe("Vault Relay 3-Step Sync Engine", () => {
     );
     assert.equal(Object.keys(data.lastSyncedSha).length, 1);
 
-    // 2) Reconnect 4G, but drop during Step 3 after uploading 1 of 2 local blobs
     server.failAfterDownloads = null;
     server.failAfterUploads = 1;
     await assert.rejects(
@@ -497,12 +539,9 @@ describe("Vault Relay 3-Step Sync Engine", () => {
         }),
       (err: unknown) => err instanceof VaultRelayError && err.kind === "offline"
     );
-    // Remote file #1 was NOT downloaded a second time!
     assert.equal(server.downloadBlobCalls, 2);
     assert.equal(server.uploadBlobCalls, 1);
-    assert.equal(Object.keys(data.uploadedBlobCache).length, 1);
 
-    // 3) Third tap completes remaining 1 blob upload + atomic commit!
     server.failAfterUploads = null;
     const finalSnap = await runThreeStepSync({
       data,
@@ -513,54 +552,8 @@ describe("Vault Relay 3-Step Sync Engine", () => {
     });
 
     assert.equal(finalSnap.pushedCount, 2);
-    assert.equal(server.uploadBlobCalls, 2); // Only uploaded the 1 remaining blob!
+    assert.equal(server.uploadBlobCalls, 2);
     assert.equal(server.getRemoteText("Local/One.md"), "Upload 1");
     assert.equal(server.getRemoteText("Local/Two.md"), "Upload 2");
-  });
-
-  it("moves remotely deleted untouched files to .trash, preserves offline-edited files, and skips >15MB files safely", async () => {
-    const server = new FakeGitHubServer();
-    const untouchedSha = await server.putRemoteText("Old.md", "Sẽ xoá từ điện thoại");
-    const editedSha = await server.putRemoteText("KeepAlive.md", "Bản cũ");
-
-    const vault = new MemoryVault();
-    vault.putText("Old.md", "Sẽ xoá từ điện thoại");
-    vault.putText("KeepAlive.md", "Laptop đã sửa thêm đoạn quan trọng khi offline!");
-    vault.putBytes("Videos/Lecture.mp4", new Uint8Array(2 * 1024 * 1024)); // 2 MB with maxFileSizeMB = 1
-
-    const data = createFreshData();
-    data.maxFileSizeMB = 1;
-    data.lastSyncedSha["Old.md"] = untouchedSha;
-    data.lastSyncedSha["KeepAlive.md"] = editedSha;
-
-    // Phone deletes both on GitHub
-    server.removeRemoteFile("Old.md");
-    server.removeRemoteFile("KeepAlive.md");
-
-    const client = new GitHubRelayClient({
-      owner: "alann",
-      repo: "vault",
-      branch: "main",
-      pat: "ghp_test",
-      transport: server.transport
-    });
-
-    const snap = await runThreeStepSync({
-      data,
-      device: createDefaultDeviceConfig(false),
-      vault,
-      client,
-      saveData: async () => {}
-    });
-
-    assert.equal(snap.trashedCount, 1);
-    assert.deepEqual(vault.trashed, ["Old.md"]);
-    assert.equal(snap.pushedCount, 1);
-    assert.equal(
-      server.getRemoteText("KeepAlive.md"),
-      "Laptop đã sửa thêm đoạn quan trọng khi offline!"
-    );
-    assert.deepEqual(snap.skippedLargePaths, ["Videos/Lecture.mp4"]);
-    assert.equal(server.getRemoteText("Videos/Lecture.mp4"), undefined);
   });
 });

@@ -9,25 +9,25 @@ import {
 } from "./github-api.ts";
 import { VaultRelaySettingTab } from "./settings.ts";
 import {
-  type ConflictResolutionChoice,
   type LocalFileStat,
   type VaultStoragePort,
   countPendingLocalChanges,
-  resolveConflictEntry,
-  runThreeStepSync
+  runThreeStepSync,
+  undoOverwriteFromGitHub
 } from "./sync-engine.ts";
 import { SyncPulseModal, type SyncPulseModalHost } from "./sync-modal.ts";
 import {
-  type ConflictEntry,
   DEFAULT_VAULT_RELAY_DATA,
   type DeviceLocalConfig,
-  type ThreeStepSnapshot,
+  type OverwriteRecord,
+  type SyncSnapshot,
   type VaultRelayData,
   createDefaultDeviceConfig,
   createIdleSnapshot
 } from "./types.ts";
 
 const DEVICE_STORAGE_KEY = "vault-relay:device-config-v1";
+const FOCUS_RESUME_COOLDOWN_MS = 45_000;
 
 function toExactArrayBuffer(bytes: Uint8Array): ArrayBuffer {
   return bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
@@ -63,7 +63,7 @@ export default class VaultRelayPlugin extends Plugin implements SyncPulseModalHo
   dataState: VaultRelayData = { ...DEFAULT_VAULT_RELAY_DATA };
   deviceConfig: DeviceLocalConfig = createDefaultDeviceConfig(Platform.isMobile);
 
-  private snapshot: ThreeStepSnapshot = createIdleSnapshot();
+  private snapshot: SyncSnapshot = createIdleSnapshot();
   private modalListeners = new Set<() => void>();
   private statusBarPillEl: HTMLElement | null = null;
   private statusDotEl: HTMLElement | null = null;
@@ -72,22 +72,17 @@ export default class VaultRelayPlugin extends Plugin implements SyncPulseModalHo
 
   private pendingLocalChanges = 0;
   private isMutatingDisk = false;
+  private lastAutoResumeAt = 0;
   private dirtyCountTimer: ReturnType<typeof setTimeout> | null = null;
   private autoPushTimer: ReturnType<typeof setTimeout> | null = null;
 
   async onload(): Promise<void> {
     await this.loadAllConfigs();
 
-    // 1. Ribbon Button (Works on Desktop Left Rail + Xiaomi Mobile Bottom Toolbar)
-    this.ribbonIconEl = this.addRibbonIcon(
-      "refresh-cw",
-      "Vault Relay: Đồng bộ GitHub ngay (3 bước)",
-      () => {
-        this.openSyncPulseModal(true);
-      }
-    );
+    this.ribbonIconEl = this.addRibbonIcon("refresh-cw", "Vault Relay: Đồng bộ", () => {
+      this.openSyncPulseModal(true);
+    });
 
-    // 2. Desktop Status Bar Pill (Hidden on Obsidian Mobile by platform design)
     if (!Platform.isMobile) {
       const statusItem = this.addStatusBarItem();
       statusItem.addClass("plugin-vault-relay");
@@ -96,10 +91,10 @@ export default class VaultRelayPlugin extends Plugin implements SyncPulseModalHo
         attr: {
           role: "button",
           tabindex: "0",
-          "aria-label": "Mở bảng điều khiển đồng bộ Vault Relay"
+          "aria-label": "Vault Relay"
         }
       });
-      this.statusDotEl = pill.createSpan({ cls: "vr-status-dot" });
+      this.statusDotEl = pill.createSpan({ cls: "vr-dot" });
       this.statusTextEl = pill.createSpan({ text: "Vault Relay" });
       this.statusBarPillEl = pill;
 
@@ -112,42 +107,35 @@ export default class VaultRelayPlugin extends Plugin implements SyncPulseModalHo
       });
     }
 
-    // 3. Commands (Easy binding to Hotkey or Xiaomi Mobile Pull-Down Quick Action)
     this.addCommand({
       id: "sync-now",
-      name: "Đồng bộ ngay (Bước 1 → 2 → 3)",
+      name: "Đồng bộ ngay",
       callback: () => this.openSyncPulseModal(true)
     });
 
     this.addCommand({
       id: "open-sync-center",
-      name: "Mở bảng điều khiển & Xử lý xung đột",
+      name: "Mở cửa sổ trạng thái",
       callback: () => this.openSyncPulseModal(false)
     });
 
-    this.addCommand({
-      id: "check-pending-changes",
-      name: "Đếm số file đã sửa chưa đẩy (Offline)",
-      callback: async () => {
-        const count = await this.refreshPendingCountQuietly();
-        new Notice(
-          count > 0
-            ? `Vault Relay: Có ${count} file thay đổi trên ${this.deviceConfig.deviceLabel} đang chờ đẩy.`
-            : `Vault Relay: Không có thay đổi mới nào chưa đồng bộ.`
-        );
-      }
-    });
-
-    // 4. Settings Tab
     this.addSettingTab(new VaultRelaySettingTab(this.app, this));
 
-    // 5. Vault File Watchers (Offline Dirty Badge + Optional Smart Auto Idle Push)
     this.registerEvent(this.app.vault.on("create", () => this.onLocalVaultActivity()));
     this.registerEvent(this.app.vault.on("modify", () => this.onLocalVaultActivity()));
     this.registerEvent(this.app.vault.on("delete", () => this.onLocalVaultActivity()));
     this.registerEvent(this.app.vault.on("rename", () => this.onLocalVaultActivity()));
 
-    // 6. Startup Layout Ready Hook
+    // Simultaneous 3-node online support: smooth pull/sync when switching back to Obsidian
+    this.registerDomEvent(document, "visibilitychange", () => {
+      if (document.visibilityState === "visible") {
+        this.maybeRunAutoResumeSync();
+      }
+    });
+    this.registerDomEvent(window, "focus", () => {
+      this.maybeRunAutoResumeSync();
+    });
+
     this.app.workspace.onLayoutReady(async () => {
       await this.refreshPendingCountQuietly();
       if (
@@ -155,6 +143,7 @@ export default class VaultRelayPlugin extends Plugin implements SyncPulseModalHo
         this.deviceConfig.autoPullOnOpen &&
         this.isConfigured()
       ) {
+        this.lastAutoResumeAt = Date.now();
         void this.executeSync({ silentBackground: true });
       }
     });
@@ -185,6 +174,21 @@ export default class VaultRelayPlugin extends Plugin implements SyncPulseModalHo
     }
   }
 
+  private maybeRunAutoResumeSync(): void {
+    if (
+      this.deviceConfig.triggerMode !== "smart-auto" ||
+      !this.deviceConfig.autoPullOnOpen ||
+      !this.isConfigured() ||
+      this.snapshot.running
+    ) {
+      return;
+    }
+    const now = Date.now();
+    if (now - this.lastAutoResumeAt < FOCUS_RESUME_COOLDOWN_MS) return;
+    this.lastAutoResumeAt = now;
+    void this.executeSync({ silentBackground: true });
+  }
+
   private onLocalVaultActivity(): void {
     if (this.isMutatingDisk) return;
 
@@ -205,20 +209,21 @@ export default class VaultRelayPlugin extends Plugin implements SyncPulseModalHo
   }
 
   private async loadAllConfigs(): Promise<void> {
-    const rawVaultData = (await this.loadData()) as Partial<VaultRelayData> | null;
+    const raw = (await this.loadData()) as Record<string, any> | null;
     this.dataState = {
       ...DEFAULT_VAULT_RELAY_DATA,
-      ...(rawVaultData || {}),
-      lastSyncedSha: { ...(rawVaultData?.lastSyncedSha || {}) },
-      localHashCache: { ...(rawVaultData?.localHashCache || {}) },
-      uploadedBlobCache: { ...(rawVaultData?.uploadedBlobCache || {}) },
-      activeConflicts: Array.isArray(rawVaultData?.activeConflicts)
-        ? [...rawVaultData.activeConflicts]
-        : []
+      ...(raw || {}),
+      lastSyncedSha: { ...(raw?.lastSyncedSha || {}) },
+      localHashCache: { ...(raw?.localHashCache || {}) },
+      uploadedBlobCache: { ...(raw?.uploadedBlobCache || {}) },
+      recentOverwrites: Array.isArray(raw?.recentOverwrites) ? [...raw.recentOverwrites] : []
     };
-    // Defense in depth: ensure no legacy pat field ever persists in data.json
-    if (rawVaultData && "pat" in (rawVaultData as Record<string, unknown>)) {
-      delete (this.dataState as unknown as Record<string, unknown>).pat;
+
+    // Strip any legacy fields cleanly
+    const legacyRecord = this.dataState as unknown as Record<string, unknown>;
+    if ("pat" in legacyRecord || "activeConflicts" in legacyRecord) {
+      delete legacyRecord.pat;
+      delete legacyRecord.activeConflicts;
       await this.persistVaultData();
     }
 
@@ -242,15 +247,16 @@ export default class VaultRelayPlugin extends Plugin implements SyncPulseModalHo
     this.dataState.lastSyncedSha = {};
     this.dataState.localHashCache = {};
     this.dataState.uploadedBlobCache = {};
+    this.dataState.recentOverwrites = [];
     await this.persistVaultData();
     await this.refreshPendingCountQuietly();
-    new Notice("Vault Relay: Đã làm mới bộ nhớ đối chiếu SHA-1.");
+    new Notice("Đã đặt lại bộ nhớ đối chiếu.");
   }
 
-  // ─── SyncPulseModalHost Implementation ───
+  // ─── SyncPulseModalHost ───
 
   getRepoLabel(): string {
-    return this.dataState.repo || "Chưa đặt repo";
+    return this.dataState.repo || "owner/repo";
   }
 
   getBranchLabel(): string {
@@ -261,12 +267,12 @@ export default class VaultRelayPlugin extends Plugin implements SyncPulseModalHo
     return this.deviceConfig;
   }
 
-  getSnapshot(): ThreeStepSnapshot {
+  getSnapshot(): SyncSnapshot {
     return this.snapshot;
   }
 
-  getActiveConflicts(): ConflictEntry[] {
-    return this.dataState.activeConflicts;
+  getRecentOverwrites(): OverwriteRecord[] {
+    return this.dataState.recentOverwrites;
   }
 
   isConfigured(): boolean {
@@ -302,24 +308,23 @@ export default class VaultRelayPlugin extends Plugin implements SyncPulseModalHo
     await this.executeSync({ silentBackground: false });
   }
 
-  async handleConflictAction(conflictId: string, choice: ConflictResolutionChoice): Promise<void> {
+  async handleUndoOverwrite(overwriteId: string): Promise<void> {
     this.isMutatingDisk = true;
     try {
-      const resolved = await resolveConflictEntry({
-        conflictId,
-        choice,
+      const restored = await undoOverwriteFromGitHub({
+        overwriteId,
         data: this.dataState,
+        device: this.deviceConfig,
         vault: this.createVaultPort(),
+        client: this.buildGitHubClient(),
         saveData: () => this.persistVaultData()
       });
-
-      if (resolved && choice === "open-both") {
-        await this.openConflictPairSideBySide(resolved.originalPath, resolved.conflictPath);
-      } else if (resolved && choice === "keep-local") {
-        new Notice(`Vault Relay: Đã giữ bản ${this.deviceConfig.deviceLabel} cho '${resolved.originalPath}'. Bấm Đồng bộ để đẩy lên GitHub.`);
-      } else if (resolved && choice === "keep-remote") {
-        new Notice(`Vault Relay: Đã giữ bản GitHub cho '${resolved.originalPath}'.`);
+      if (restored) {
+        this.snapshot.overwrites = this.snapshot.overwrites.filter((o) => o.id !== overwriteId);
+        new Notice(`Đã khôi phục '${restored.path}' từ GitHub.`);
       }
+    } catch (err) {
+      new Notice(`Hoàn tác thất bại: ${err instanceof Error ? err.message : String(err)}`);
     } finally {
       this.isMutatingDisk = false;
       await this.refreshPendingCountQuietly();
@@ -327,34 +332,30 @@ export default class VaultRelayPlugin extends Plugin implements SyncPulseModalHo
     }
   }
 
-  private async openConflictPairSideBySide(originalPath: string, conflictPath: string): Promise<void> {
-    const origFile = this.app.vault.getAbstractFileByPath(normalizePath(originalPath));
-    const confFile = this.app.vault.getAbstractFileByPath(normalizePath(conflictPath));
+  async dismissOverwrite(overwriteId: string): Promise<void> {
+    this.dataState.recentOverwrites = this.dataState.recentOverwrites.filter((o) => o.id !== overwriteId);
+    this.snapshot.overwrites = this.snapshot.overwrites.filter((o) => o.id !== overwriteId);
+    await this.persistVaultData();
+    this.refreshStatusPill();
+    this.notifyModalListeners();
+  }
 
-    if (origFile instanceof TFile) {
-      const firstLeaf = this.app.workspace.getLeaf(false);
-      await firstLeaf.openFile(origFile);
+  openCommitOnGitHub(commitSha: string): void {
+    try {
+      const url = this.buildGitHubClient().buildCommitUrl(commitSha);
+      window.open(url, "_blank");
+    } catch {
+      // Ignore if unconfigured
     }
-    if (confFile instanceof TFile) {
-      const secondLeaf = Platform.isMobile
-        ? this.app.workspace.getLeaf("tab")
-        : this.app.workspace.getLeaf("split");
-      await secondLeaf.openFile(confFile);
-    }
-    new Notice(
-      Platform.isMobile
-        ? "Đã mở cả 2 bản trong 2 tab để bạn đối chiếu và gộp nội dung."
-        : "Đã mở song song 2 bản ghi chú để bạn đối chiếu."
-    );
   }
 
   private buildGitHubClient(): GitHubRelayClient {
     const parsed = parseRepoSlug(this.dataState.repo);
     if (!parsed) {
-      throw new VaultRelayError("not-found", "Định dạng repo chưa đúng (cần dạng owner/ten-repo).");
+      throw new VaultRelayError("not-found", "Sai định dạng owner/repo");
     }
     if (!this.deviceConfig.pat.trim()) {
-      throw new VaultRelayError("auth", "Chưa nhập GitHub Personal Access Token cho thiết bị này.");
+      throw new VaultRelayError("auth", "Chưa điền Access Token");
     }
     return new GitHubRelayClient({
       owner: parsed.owner,
@@ -366,15 +367,14 @@ export default class VaultRelayPlugin extends Plugin implements SyncPulseModalHo
   }
 
   async verifyConnection(): Promise<RepoAccessReport> {
-    const client = this.buildGitHubClient();
-    return client.verifyRepoAccess();
+    return this.buildGitHubClient().verifyRepoAccess();
   }
 
   async executeSync(opts: { silentBackground: boolean }): Promise<void> {
     if (this.snapshot.running) return;
     if (!this.isConfigured()) {
       if (!opts.silentBackground) {
-        new Notice("Vault Relay: Hãy cấu hình Repo & Access Token trước khi đồng bộ.");
+        new Notice("Hãy điền Repo & Token trong Cài đặt Vault Relay.");
       }
       return;
     }
@@ -406,12 +406,12 @@ export default class VaultRelayPlugin extends Plugin implements SyncPulseModalHo
       await this.refreshPendingCountQuietly();
 
       if (opts.silentBackground) {
-        if (finalSnap.conflictCount > 0) {
+        if (finalSnap.overwrites.length > 0) {
           new Notice(
-            `Vault Relay: Tách ${finalSnap.conflictCount} bản xung đột an toàn — bấm biểu tượng Vault Relay để chọn bản giữ lại.`
+            `Vault Relay: Đã ghi đè ${finalSnap.overwrites.length} file — mở Vault Relay nếu cần Hoàn tác.`
           );
-        } else if (finalSnap.pulledCount > 0 || finalSnap.pushedCount > 0 || finalSnap.trashedCount > 0) {
-          new Notice(`Vault Relay: Đã đồng bộ (${this.dataState.lastSyncSummary})`);
+        } else if (finalSnap.changes.length > 0) {
+          new Notice(`Vault Relay: ${this.dataState.lastSyncSummary}`);
         }
       }
     } catch (err) {
@@ -421,7 +421,6 @@ export default class VaultRelayPlugin extends Plugin implements SyncPulseModalHo
       } else if (opts.silentBackground && !isOffline) {
         new Notice(`Vault Relay: ${err instanceof Error ? err.message : String(err)}`);
       }
-      // When silentBackground + offline (e.g. Xiaomi 4G off or Laptop Hotspot off), stay 100% quiet!
     } finally {
       this.isMutatingDisk = false;
       this.refreshStatusPill();
@@ -436,64 +435,54 @@ export default class VaultRelayPlugin extends Plugin implements SyncPulseModalHo
         this.createVaultPort()
       );
     } catch {
-      // Ignore transient disk read errors while user is renaming files
+      // Ignore transient rename error
     }
     this.refreshStatusPill();
     return this.pendingLocalChanges;
   }
 
   refreshStatusPill(): void {
-    const conflicts = this.dataState.activeConflicts.length;
+    const owCount = this.dataState.recentOverwrites.length;
     if (this.ribbonIconEl) {
       const tip = !this.isConfigured()
         ? "Vault Relay: Chưa cấu hình"
         : this.snapshot.running
           ? "Vault Relay: Đang đồng bộ..."
-          : conflicts > 0
-            ? `Vault Relay: ${conflicts} xung đột cần chọn`
-            : this.pendingLocalChanges > 0
-              ? `Vault Relay: ${this.pendingLocalChanges} thay đổi chờ đẩy`
-              : "Vault Relay: Đã đồng bộ";
+          : this.pendingLocalChanges > 0
+            ? `Vault Relay: ${this.pendingLocalChanges} chờ đẩy`
+            : "Vault Relay: Đã đồng bộ";
       this.ribbonIconEl.setAttribute("aria-label", tip);
     }
 
     if (!this.statusBarPillEl || !this.statusDotEl || !this.statusTextEl) return;
 
-    this.statusDotEl.className = "vr-status-dot";
+    this.statusDotEl.className = "vr-dot";
     if (!this.isConfigured()) {
       this.statusDotEl.addClass("is-dirty");
-      this.statusTextEl.setText("Vault Relay • Cần cài đặt");
+      this.statusTextEl.setText("Vault Relay • Cài đặt");
       return;
     }
 
     if (this.snapshot.running) {
       this.statusDotEl.addClass("is-running");
-      const stepTag =
-        this.snapshot.step3.status === "running"
-          ? "Bước 3/3"
-          : this.snapshot.step2.status === "running"
-            ? "Bước 2/3"
-            : "Bước 1/3";
-      this.statusTextEl.setText(`Vault Relay • ${stepTag}`);
-      return;
-    }
-
-    if (conflicts > 0) {
-      this.statusDotEl.addClass("is-conflict");
-      this.statusTextEl.setText(`Vault Relay • ${conflicts} xung đột`);
+      this.statusTextEl.setText("Vault Relay • Đang chạy");
       return;
     }
 
     if (this.pendingLocalChanges > 0) {
       this.statusDotEl.addClass("is-dirty");
-      this.statusTextEl.setText(`Vault Relay • ${this.pendingLocalChanges} chờ đẩy`);
+      this.statusTextEl.setText(`Vault Relay • ↑${this.pendingLocalChanges}`);
       return;
     }
 
-    this.statusTextEl.setText("Vault Relay • Đã đồng bộ");
-  }
+    if (owCount > 0) {
+      this.statusDotEl.addClass("is-dirty");
+      this.statusTextEl.setText(`Vault Relay • ↺${owCount}`);
+      return;
+    }
 
-  // ─── Obsidian Vault + Hidden .obsidian Adapter Bridge ───
+    this.statusTextEl.setText("Vault Relay");
+  }
 
   private createVaultPort(): VaultStoragePort {
     const { vault } = this.app;
@@ -521,7 +510,7 @@ export default class VaultRelayPlugin extends Plugin implements SyncPulseModalHo
             try {
               await vault.createFolder(current);
             } catch {
-              // Folder already created concurrently
+              // Concurrent folder create
             }
           }
         }
@@ -564,16 +553,13 @@ export default class VaultRelayPlugin extends Plugin implements SyncPulseModalHo
       readBinary: async (path: string): Promise<Uint8Array> => {
         const norm = normalizePath(path);
         if (isDotObsidian(norm)) {
-          const buf = await adapter.readBinary(norm);
-          return new Uint8Array(buf);
+          return new Uint8Array(await adapter.readBinary(norm));
         }
         const af = vault.getAbstractFileByPath(norm);
         if (af instanceof TFile) {
-          const buf = await vault.readBinary(af);
-          return new Uint8Array(buf);
+          return new Uint8Array(await vault.readBinary(af));
         }
-        const fallbackBuf = await adapter.readBinary(norm);
-        return new Uint8Array(fallbackBuf);
+        return new Uint8Array(await adapter.readBinary(norm));
       },
 
       writeBinary: async (path: string, bytes: Uint8Array): Promise<LocalFileStat> => {

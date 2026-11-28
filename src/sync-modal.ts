@@ -1,39 +1,19 @@
-import { App, Modal, setIcon } from "obsidian";
-import type { ConflictResolutionChoice } from "./sync-engine.ts";
-import type {
-  ConflictEntry,
-  DeviceLocalConfig,
-  StepProgress,
-  StepStatus,
-  ThreeStepSnapshot
-} from "./types.ts";
+import { App, Modal, Platform, setIcon } from "obsidian";
+import type { DeviceLocalConfig, OverwriteRecord, SyncSnapshot } from "./types.ts";
 
 export interface SyncPulseModalHost {
   getRepoLabel(): string;
   getBranchLabel(): string;
   getDeviceConfig(): DeviceLocalConfig;
-  getSnapshot(): ThreeStepSnapshot;
-  getActiveConflicts(): ConflictEntry[];
+  getSnapshot(): SyncSnapshot;
+  getRecentOverwrites(): OverwriteRecord[];
   isConfigured(): boolean;
   openPluginSettings(): void;
   triggerSyncFromModal(): Promise<void>;
-  handleConflictAction(conflictId: string, choice: ConflictResolutionChoice): Promise<void>;
+  handleUndoOverwrite(overwriteId: string): Promise<void>;
+  dismissOverwrite(overwriteId: string): Promise<void>;
+  openCommitOnGitHub(commitSha: string): void;
   subscribeModal(listener: () => void): () => void;
-}
-
-function statusIconName(status: StepStatus): string {
-  switch (status) {
-    case "running":
-      return "loader-2";
-    case "done":
-      return "check";
-    case "warn":
-      return "alert-triangle";
-    case "error":
-      return "x";
-    default:
-      return "circle-dot";
-  }
 }
 
 export class SyncPulseModal extends Modal {
@@ -42,7 +22,8 @@ export class SyncPulseModal extends Modal {
   private unsubscribe: (() => void) | null = null;
   private autoCloseTimer: ReturnType<typeof setTimeout> | null = null;
   private userPinnedOpen = false;
-  private autoCloseScheduledForFinish: number | null = null;
+  private scheduledFinishTs: number | null = null;
+  private busyUndoId: string | null = null;
 
   constructor(app: App, host: SyncPulseModalHost, autoStart: boolean) {
     super(app);
@@ -51,7 +32,7 @@ export class SyncPulseModal extends Modal {
   }
 
   onOpen(): void {
-    this.modalEl.addClass("vr-sync-modal");
+    this.modalEl.addClass("vr-sync-dialog");
     this.unsubscribe = this.host.subscribeModal(() => {
       this.render();
       this.maybeScheduleAutoClose();
@@ -83,23 +64,22 @@ export class SyncPulseModal extends Modal {
   private maybeScheduleAutoClose(): void {
     if (!this.autoStart || this.userPinnedOpen) return;
     const snap = this.host.getSnapshot();
-    const conflicts = this.host.getActiveConflicts();
 
     if (
       !snap.running &&
+      snap.stage === "done" &&
       snap.finishedAt !== null &&
-      !snap.errorMessage &&
-      conflicts.length === 0 &&
+      snap.overwrites.length === 0 &&
       snap.skippedLargePaths.length === 0 &&
-      this.autoCloseScheduledForFinish !== snap.finishedAt
+      this.scheduledFinishTs !== snap.finishedAt
     ) {
-      this.autoCloseScheduledForFinish = snap.finishedAt;
+      this.scheduledFinishTs = snap.finishedAt;
       this.cancelAutoClose();
       this.autoCloseTimer = setTimeout(() => {
         if (!this.userPinnedOpen) {
           this.close();
         }
-      }, 1250);
+      }, 1150);
       this.render();
     }
   }
@@ -108,74 +88,147 @@ export class SyncPulseModal extends Modal {
     const { contentEl } = this;
     contentEl.empty();
 
-    const root = contentEl.createDiv({ cls: "vr-modal-root" });
+    const root = contentEl.createDiv({ cls: "vr-modal" });
     const snap = this.host.getSnapshot();
-    const conflicts = this.host.getActiveConflicts();
+    const overwrites = this.host.getRecentOverwrites();
     const device = this.host.getDeviceConfig();
     const configured = this.host.isConfigured();
 
-    // ─── Header ───
-    const header = root.createDiv({ cls: "vr-header" });
-    const brandRow = header.createDiv({ cls: "vr-brand-row" });
-    const brandIcon = brandRow.createDiv({
-      cls: `vr-brand-icon${snap.running ? " is-spinning" : ""}`,
+    // ─── 1. Topology Strip: [ Device ] ⇄ [ Repo • Branch ] ───
+    const topo = root.createDiv({ cls: "vr-topo-bar" });
+    const nodes = topo.createDiv({ cls: "vr-nodes" });
+
+    const devPill = nodes.createSpan({ cls: "vr-node-pill is-active" });
+    const devIcon = devPill.createSpan({ attr: { "aria-hidden": "true" } });
+    setIcon(devIcon, Platform.isMobile ? "smartphone" : "laptop");
+    devPill.createSpan({ text: device.deviceLabel });
+
+    const linkIcon = nodes.createSpan({
+      cls: `vr-link-icon${snap.running ? " is-spinning" : ""}`,
       attr: { "aria-hidden": "true" }
     });
-    setIcon(brandIcon, "refresh-cw");
+    setIcon(linkIcon, snap.running ? "refresh-cw" : "arrow-left-right");
 
-    const titleGroup = brandRow.createDiv({ cls: "vr-title-group" });
-    titleGroup.createEl("h3", { cls: "vr-title", text: "Vault Relay Sync" });
-    const subtitle = titleGroup.createDiv({ cls: "vr-subtitle" });
-    subtitle.createSpan({
-      cls: "vr-mono-chip",
-      text: configured ? `${this.host.getRepoLabel()} • ${this.host.getBranchLabel()}` : "Chưa cấu hình repo"
-    });
-    subtitle.createSpan({ text: `Thiết bị: ${device.deviceLabel}` });
-
-    const badgeInfo = this.computeOverallBadge(snap, conflicts.length, configured);
-    header.createSpan({
-      cls: `vr-state-badge ${badgeInfo.cls}`,
-      text: badgeInfo.label
+    const repoPill = nodes.createSpan({ cls: "vr-node-pill" });
+    const ghIcon = repoPill.createSpan({ attr: { "aria-hidden": "true" } });
+    setIcon(ghIcon, "cloud");
+    repoPill.createSpan({
+      cls: "vr-mono",
+      text: configured ? `${this.host.getRepoLabel()}:${this.host.getBranchLabel()}` : "Chưa cấu hình"
     });
 
-    // ─── Unconfigured Onboarding State ───
     if (!configured) {
-      const card = root.createDiv({ cls: "vr-step-card is-warn" });
-      const iconWrap = card.createDiv({ cls: "vr-step-icon", attr: { "aria-hidden": "true" } });
-      setIcon(iconWrap, "key-round");
-      const body = card.createDiv({ cls: "vr-step-body" });
-      body.createDiv({ cls: "vr-step-headline", text: "Cần điền Repo Private & Access Token trước khi đồng bộ" });
-      body.createDiv({
-        cls: "vr-step-detail",
-        text: "Chỉ mất 30 giây: nhập owner/repo và Fine-grained Token (lưu an toàn riêng trên thiết bị này)."
+      const footer = root.createDiv({ cls: "vr-footer" });
+      const btn = footer.createEl("button", {
+        cls: "vr-btn vr-btn-accent vr-btn-main",
+        text: "Mở Cài đặt"
       });
-
-      const footer = root.createDiv({ cls: "vr-footer-actions" });
-      const openSettingsBtn = footer.createEl("button", {
-        cls: "vr-btn vr-btn-primary vr-btn-sync-full",
-        text: "Mở Cài đặt Vault Relay"
-      });
-      openSettingsBtn.addEventListener("click", () => {
+      btn.addEventListener("click", () => {
         this.close();
         this.host.openPluginSettings();
       });
       return;
     }
 
-    // ─── 3-Step Visual Pipeline ───
-    const stepsList = root.createDiv({ cls: "vr-steps-list" });
-    this.renderStepCard(stepsList, "Bước 1 • GitHub", snap.step1);
-    this.renderStepCard(stepsList, `Bước 2 • ${device.deviceLabel}`, snap.step2);
-    this.renderStepCard(stepsList, "Bước 3 • Commit", snap.step3);
+    // ─── 2. Minimal 3-Stage Track + 1-Line Status ───
+    const stageCls =
+      snap.stage === "error" ? " is-error" : snap.stage === "offline" ? " is-offline" : "";
+    const stageBox = root.createDiv({ cls: `vr-stage-box${stageCls}` });
 
-    // ─── Auto-Close Countdown Banner (when clean manual sync finishes) ───
-    if (this.autoCloseTimer !== null && !this.userPinnedOpen && !snap.running) {
-      const autoBar = root.createDiv({ cls: "vr-autoclose-bar" });
-      autoBar.createSpan({ text: "Hoàn tất! Cửa sổ sẽ tự động đóng..." });
-      const keepBtn = autoBar.createEl("button", {
-        cls: "vr-btn",
-        text: "Giữ mở"
+    const stepsRow = stageBox.createDiv({ cls: "vr-stage-steps" });
+    const rank = this.stageRank(snap.stage);
+    this.renderStageLabel(stepsRow, "GitHub", 1, rank, snap.running);
+    this.renderStageLabel(stepsRow, "So khớp", 2, rank, snap.running);
+    this.renderStageLabel(stepsRow, "Commit", 3, rank, snap.running);
+
+    const track = stageBox.createDiv({ cls: "vr-track" });
+    const fill = track.createDiv({ cls: "vr-track-fill" });
+    const ratio = snap.progressRatio !== null ? Math.max(0.04, Math.min(1, snap.progressRatio)) : 0;
+    fill.style.transform = `scaleX(${ratio.toFixed(3)})`;
+
+    const statusRow = stageBox.createDiv({ cls: "vr-status-row" });
+    statusRow.createSpan({ text: snap.statusLine });
+    if (snap.commitSha) {
+      statusRow.createSpan({ cls: "vr-sha-tag", text: snap.commitSha.slice(0, 7) });
+    }
+
+    // ─── 3. Compact Changed File Feed (Only when files actually moved) ───
+    if (snap.changes.length > 0) {
+      const list = root.createDiv({ cls: "vr-file-list" });
+      for (const ch of snap.changes) {
+        const row = list.createDiv({ cls: "vr-file-row" });
+        const sym = ch.kind === "pull" ? "↓" : ch.kind === "push" ? "↑" : "✕";
+        const badgeCls =
+          ch.kind === "pull" ? "is-pull" : ch.kind === "push" ? "is-push" : "is-del";
+        row.createSpan({ cls: `vr-file-badge ${badgeCls}`, text: sym });
+        row.createSpan({ cls: "vr-file-path", text: ch.path });
+      }
+    }
+
+    // ─── 4. Overwrite Undo Strip (Only when active node overwrote newer GitHub file) ───
+    if (overwrites.length > 0) {
+      const owWrap = root.createDiv({ cls: "vr-overwrite-list" });
+      owWrap.createDiv({
+        cls: "vr-overwrite-label",
+        text: `Đã ưu tiên máy này trên ${overwrites.length} file có bản mới ở GitHub`
       });
+
+      for (const rec of overwrites) {
+        const row = owWrap.createDiv({ cls: "vr-overwrite-row" });
+        row.createSpan({
+          cls: "vr-overwrite-name",
+          text: rec.action === "deleted" ? `✕ ${rec.path}` : rec.path
+        });
+
+        const btns = row.createDiv({ cls: "vr-overwrite-btns" });
+        const isBusy = this.busyUndoId === rec.id;
+
+        const undoBtn = btns.createEl("button", {
+          cls: "vr-btn vr-btn-sm vr-btn-accent",
+          text: isBusy ? "..." : "Hoàn tác"
+        });
+        undoBtn.disabled = isBusy || snap.running;
+        undoBtn.addEventListener("click", async () => {
+          this.userPinnedOpen = true;
+          this.cancelAutoClose();
+          this.busyUndoId = rec.id;
+          this.render();
+          try {
+            await this.host.handleUndoOverwrite(rec.id);
+          } finally {
+            this.busyUndoId = null;
+            this.render();
+          }
+        });
+
+        const ghBtn = btns.createEl("button", {
+          cls: "vr-btn vr-btn-sm",
+          text: "GitHub"
+        });
+        ghBtn.addEventListener("click", () => {
+          this.userPinnedOpen = true;
+          this.cancelAutoClose();
+          this.host.openCommitOnGitHub(rec.commitSha);
+        });
+
+        const dismissBtn = btns.createEl("button", {
+          cls: "vr-btn vr-btn-sm",
+          text: "×",
+          attr: { "aria-label": "Ẩn thông báo này" }
+        });
+        dismissBtn.addEventListener("click", () => {
+          this.userPinnedOpen = true;
+          this.cancelAutoClose();
+          void this.host.dismissOverwrite(rec.id);
+        });
+      }
+    }
+
+    // ─── 5. Auto-close subtle line & Primary Action ───
+    if (this.autoCloseTimer !== null && !this.userPinnedOpen && !snap.running) {
+      const hint = root.createDiv({ cls: "vr-autoclose-hint" });
+      hint.createSpan({ text: "Tự đóng..." });
+      const keepBtn = hint.createEl("button", { cls: "vr-link-btn", text: "Giữ mở" });
       keepBtn.addEventListener("click", () => {
         this.userPinnedOpen = true;
         this.cancelAutoClose();
@@ -183,63 +236,10 @@ export class SyncPulseModal extends Modal {
       });
     }
 
-    // ─── Conflict Resolution Cards (1-Tap Safe Resolution) ───
-    if (conflicts.length > 0) {
-      const conflictSec = root.createDiv({ cls: "vr-conflicts-section" });
-      const heading = conflictSec.createDiv({ cls: "vr-section-heading" });
-      const warnIcon = heading.createSpan({ attr: { "aria-hidden": "true" } });
-      setIcon(warnIcon, "shield-alert");
-      heading.createSpan({
-        text: `${conflicts.length} file sửa đổi trùng lặp (đã tách bản sao an toàn, không mất chữ)`
-      });
-
-      for (const c of conflicts) {
-        const card = conflictSec.createDiv({ cls: "vr-conflict-card" });
-        card.createDiv({ cls: "vr-conflict-path", text: c.originalPath });
-        card.createDiv({
-          cls: "vr-conflict-sub",
-          text: `Bản máy này đang lưu tại: ${c.conflictPath}`
-        });
-
-        const actions = card.createDiv({ cls: "vr-conflict-actions" });
-
-        const keepLocalBtn = actions.createEl("button", {
-          cls: "vr-btn vr-btn-primary",
-          text: "Giữ máy này"
-        });
-        keepLocalBtn.addEventListener("click", () => {
-          this.userPinnedOpen = true;
-          this.cancelAutoClose();
-          void this.host.handleConflictAction(c.id, "keep-local");
-        });
-
-        const keepRemoteBtn = actions.createEl("button", {
-          cls: "vr-btn",
-          text: "Giữ GitHub"
-        });
-        keepRemoteBtn.addEventListener("click", () => {
-          this.userPinnedOpen = true;
-          this.cancelAutoClose();
-          void this.host.handleConflictAction(c.id, "keep-remote");
-        });
-
-        const openBothBtn = actions.createEl("button", {
-          cls: "vr-btn",
-          text: "Mở song song"
-        });
-        openBothBtn.addEventListener("click", () => {
-          this.userPinnedOpen = true;
-          this.cancelAutoClose();
-          void this.host.handleConflictAction(c.id, "open-both").then(() => this.close());
-        });
-      }
-    }
-
-    // ─── Footer Controls ───
-    const footer = root.createDiv({ cls: "vr-footer-actions" });
+    const footer = root.createDiv({ cls: "vr-footer" });
     const syncBtn = footer.createEl("button", {
-      cls: `vr-btn ${snap.errorMessage ? "vr-btn-cta" : "vr-btn-primary"} vr-btn-sync-full`,
-      text: snap.running ? "Đang đồng bộ..." : snap.errorMessage ? "Thử đồng bộ lại" : "Đồng bộ ngay"
+      cls: "vr-btn vr-btn-accent vr-btn-main",
+      text: snap.running ? "Đang đồng bộ..." : "Đồng bộ"
     });
     syncBtn.disabled = snap.running;
     syncBtn.addEventListener("click", () => {
@@ -247,43 +247,35 @@ export class SyncPulseModal extends Modal {
       this.cancelAutoClose();
       void this.host.triggerSyncFromModal();
     });
-
-    const closeBtn = footer.createEl("button", {
-      cls: "vr-btn",
-      text: "Đóng"
-    });
-    closeBtn.addEventListener("click", () => this.close());
   }
 
-  private renderStepCard(container: HTMLElement, stepLabel: string, step: StepProgress): void {
-    const card = container.createDiv({ cls: `vr-step-card is-${step.status}` });
-    const iconEl = card.createDiv({ cls: "vr-step-icon", attr: { "aria-hidden": "true" } });
-    setIcon(iconEl, statusIconName(step.status));
-
-    const body = card.createDiv({ cls: "vr-step-body" });
-    body.createDiv({ cls: "vr-step-tag", text: stepLabel });
-    body.createDiv({ cls: "vr-step-headline", text: step.headline });
-    body.createDiv({ cls: "vr-step-detail", text: step.detail });
-
-    if (step.status === "running" && step.total && step.total > 0) {
-      const ratio = Math.max(0.08, Math.min(1, (step.current ?? 0) / step.total));
-      const track = body.createDiv({ cls: "vr-progress-track" });
-      const fill = track.createDiv({ cls: "vr-progress-fill" });
-      fill.style.transform = `scaleX(${ratio.toFixed(3)})`;
+  private stageRank(stage: SyncSnapshot["stage"]): number {
+    switch (stage) {
+      case "scan":
+        return 1;
+      case "diff":
+        return 2;
+      case "commit":
+        return 3;
+      case "done":
+        return 4;
+      default:
+        return 0;
     }
   }
 
-  private computeOverallBadge(
-    snap: ThreeStepSnapshot,
-    conflictCount: number,
-    configured: boolean
-  ): { label: string; cls: string } {
-    if (!configured) return { label: "Cần cài đặt", cls: "is-warn" };
-    if (snap.running) return { label: "Đang chạy", cls: "is-running" };
-    if (snap.offline) return { label: "Ngoại tuyến", cls: "is-warn" };
-    if (snap.errorMessage) return { label: "Gián đoạn", cls: "is-error" };
-    if (conflictCount > 0) return { label: `${conflictCount} xung đột`, cls: "is-warn" };
-    if (snap.finishedAt) return { label: "Hoàn tất", cls: "is-done" };
-    return { label: "Sẵn sàng", cls: "" };
+  private renderStageLabel(
+    parent: HTMLElement,
+    label: string,
+    stepNum: number,
+    rank: number,
+    running: boolean
+  ): void {
+    const isCurrent = running && rank === stepNum;
+    const isReached = rank >= stepNum;
+    const cls = `vr-stage-step${isReached ? " is-reached" : ""}${isCurrent ? " is-current" : ""}`;
+    const el = parent.createSpan({ cls });
+    el.createSpan({ cls: "vr-step-dot" });
+    el.createSpan({ text: label });
   }
 }

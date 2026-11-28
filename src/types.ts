@@ -1,40 +1,36 @@
 export type TriggerMode = "manual" | "smart-auto";
 
-export type StepStatus = "idle" | "running" | "done" | "warn" | "error";
+export type SyncStage = "idle" | "scan" | "diff" | "commit" | "done" | "offline" | "error";
 
-export interface StepProgress {
-  status: StepStatus;
-  headline: string;
-  detail: string;
-  current?: number;
-  total?: number;
+export interface SyncFileChange {
+  path: string;
+  kind: "pull" | "push" | "trash" | "delete-remote";
 }
 
-export interface ThreeStepSnapshot {
+export interface OverwriteRecord {
+  id: string;
+  path: string;
+  previousRemoteSha: string;
+  action: "modified" | "deleted";
+  commitSha: string;
+  at: number;
+}
+
+export interface SyncSnapshot {
   running: boolean;
-  offline: boolean;
-  step1: StepProgress;
-  step2: StepProgress;
-  step3: StepProgress;
+  stage: SyncStage;
+  statusLine: string;
+  progressRatio: number | null;
   pulledCount: number;
   trashedCount: number;
   pushedCount: number;
   deletedRemoteCount: number;
-  conflictCount: number;
+  changes: SyncFileChange[];
+  overwrites: OverwriteRecord[];
   skippedLargePaths: string[];
   commitSha: string | null;
   errorMessage: string | null;
   finishedAt: number | null;
-}
-
-export interface ConflictEntry {
-  id: string;
-  originalPath: string;
-  conflictPath: string;
-  createdAt: number;
-  localSha: string;
-  remoteSha: string;
-  deviceLabel: string;
 }
 
 export interface LocalHashCacheEntry {
@@ -55,7 +51,7 @@ export interface VaultRelayData {
   lastSyncedSha: Record<string, string>;
   localHashCache: Record<string, LocalHashCacheEntry>;
   uploadedBlobCache: Record<string, number>;
-  activeConflicts: ConflictEntry[];
+  recentOverwrites: OverwriteRecord[];
   lastSyncAt: number | null;
   lastSyncCommitSha: string | null;
   lastSyncSummary: string;
@@ -63,7 +59,7 @@ export interface VaultRelayData {
 
 /**
  * Stored strictly in Obsidian's device-local storage (app.saveLocalStorage).
- * Never written to disk inside the Vault, preventing accidental token leaks or cross-device trigger collisions.
+ * Never written to disk inside the Vault.
  */
 export interface DeviceLocalConfig {
   pat: string;
@@ -81,10 +77,10 @@ export const DEFAULT_VAULT_RELAY_DATA: VaultRelayData = {
   lastSyncedSha: {},
   localHashCache: {},
   uploadedBlobCache: {},
-  activeConflicts: [],
+  recentOverwrites: [],
   lastSyncAt: null,
   lastSyncCommitSha: null,
-  lastSyncSummary: "Chưa đồng bộ lần nào"
+  lastSyncSummary: "Sẵn sàng"
 };
 
 export function createDefaultDeviceConfig(isMobile: boolean): DeviceLocalConfig {
@@ -97,30 +93,18 @@ export function createDefaultDeviceConfig(isMobile: boolean): DeviceLocalConfig 
   };
 }
 
-export function createIdleSnapshot(): ThreeStepSnapshot {
+export function createIdleSnapshot(): SyncSnapshot {
   return {
     running: false,
-    offline: false,
-    step1: {
-      status: "idle",
-      headline: "Chờ kiểm tra trên GitHub...",
-      detail: "Quét danh sách file mới nhất từ kho lưu trữ"
-    },
-    step2: {
-      status: "idle",
-      headline: "Chờ kiểm tra thay đổi trên máy này...",
-      detail: "Đối chiếu mã băm SHA-1 cục bộ"
-    },
-    step3: {
-      status: "idle",
-      headline: "Chờ đẩy lên GitHub...",
-      detail: "Gom thay đổi vào 1 commit duy nhất"
-    },
+    stage: "idle",
+    statusLine: "Sẵn sàng",
+    progressRatio: null,
     pulledCount: 0,
     trashedCount: 0,
     pushedCount: 0,
     deletedRemoteCount: 0,
-    conflictCount: 0,
+    changes: [],
+    overwrites: [],
     skippedLargePaths: [],
     commitSha: null,
     errorMessage: null,

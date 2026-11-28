@@ -1,7 +1,7 @@
 {
   "name": "vault-relay",
-  "version": "1.0.0",
-  "description": "Zero-.git Obsidian to private GitHub sync plugin optimized for Android 4G & offline laptops.",
+  "version": "1.1.0",
+  "description": "Zero-.git Obsidian to private GitHub sync plugin with active-node priority and native Obsidian UI.",
   "private": true,
   "type": "module",
   "scripts": {

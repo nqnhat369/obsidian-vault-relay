@@ -15,13 +15,15 @@ export function bytesToUtf8(bytes: Uint8Array): string {
 export function bytesToBase64(bytes: Uint8Array): string {
   const chunkSize = 0x8000;
   const parts: string[] = [];
-  for (let i = 0; i < bytes.length; i += chunkSize) {
-    const sub = bytes.subarray(i, Math.min(i + chunkSize, bytes.length));
+  for (let i = 0; i < bytes.length; i++) {
+    const end = Math.min(i + chunkSize, bytes.length);
+    const sub = bytes.subarray(i, end);
     let binary = "";
     for (let j = 0; j < sub.length; j++) {
       binary += String.fromCharCode(sub[j]);
     }
     parts.push(binary);
+    i = end - 1;
   }
   return btoa(parts.join(""));
 }
@@ -41,7 +43,6 @@ export function base64ToBytes(base64: string): Uint8Array {
 
 /**
  * Exact Git blob SHA-1: sha1("blob <byteLength>\0" + rawBytes).
- * Uses Web Crypto API (supported in Android WebView, iOS, Electron Desktop, and Node 22).
  */
 export async function gitBlobSha1(bytes: Uint8Array): Promise<string> {
   const header = encoder.encode(`blob ${bytes.byteLength}\0`);
@@ -57,9 +58,6 @@ export async function gitBlobSha1(bytes: Uint8Array): Promise<string> {
   return hex;
 }
 
-/**
- * Normalizes a vault-relative file path. Returns null if empty or unsafe (path traversal).
- */
 export function normalizeVaultPath(raw: string): string | null {
   const cleaned = raw.replace(/\\/g, "/").replace(/^\/+/, "").replace(/^\.\//, "").trim();
   if (!cleaned) return null;
@@ -70,9 +68,6 @@ export function normalizeVaultPath(raw: string): string | null {
   return segments.join("/");
 }
 
-/**
- * Parses "owner/repo" or "https://github.com/owner/repo(.git)" into validated owner & repo.
- */
 export function parseRepoSlug(input: string): { owner: string; repo: string; normalized: string } | null {
   let trimmed = input.trim();
   if (!trimmed) return null;
@@ -93,22 +88,13 @@ export function parseRepoSlug(input: string): { owner: string; repo: string; nor
   return { owner, repo, normalized: `${owner}/${repo}` };
 }
 
-const CONFLICT_FILENAME_RE = /\(conflict-[a-z0-9_-]+-\d{8}-\d{4}(?:-\d+)?\)/i;
-
 /**
  * Hard security & layout protection rules.
- * Always blocks plugin data.json (where settings/metadata live), workspace files, OS junk, .git, and .trash.
+ * Always blocks plugin data.json, workspace*.json, OS junk, .git, and .trash.
  */
-export function isProtectedPath(
-  rawPath: string,
-  syncObsidianConfig: boolean,
-  activeConflictPaths?: ReadonlySet<string>
-): boolean {
+export function isProtectedPath(rawPath: string, syncObsidianConfig: boolean): boolean {
   const path = normalizeVaultPath(rawPath);
   if (!path) return true;
-
-  if (activeConflictPaths?.has(path)) return true;
-  if (CONFLICT_FILENAME_RE.test(path)) return true;
 
   const lower = path.toLowerCase();
   const segments = lower.split("/");
@@ -122,14 +108,12 @@ export function isProtectedPath(
     return true;
   }
 
-  // Hard security lock: NEVER sync Vault Relay's own folder or any vault-relay/data.json
   if (lower.includes("plugins/vault-relay/data.json") || lower === ".obsidian/plugins/vault-relay") {
     return true;
   }
 
   if (segments[0] === ".obsidian") {
     if (!syncObsidianConfig) return true;
-    // Even when .obsidian sync is enabled, block volatile device layout & caches
     if (
       lower === ".obsidian/workspace.json" ||
       lower === ".obsidian/workspace-mobile.json" ||
@@ -142,41 +126,11 @@ export function isProtectedPath(
     return false;
   }
 
-  // Block other hidden root dot-folders (.stfolder, .sync, etc.)
   if (segments[0].startsWith(".") && segments.length > 1) {
     return true;
   }
 
   return false;
-}
-
-export function sanitizeDeviceSlug(label: string): string {
-  const slug = label
-    .trim()
-    .toLowerCase()
-    .normalize("NFD")
-    .replace(/[\u0300-\u036f]/g, "")
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-+|-+$/g, "");
-  return slug.slice(0, 16) || "device";
-}
-
-export function buildConflictPath(originalPath: string, deviceLabel: string, now = new Date()): string {
-  const pad = (n: number) => String(n).padStart(2, "0");
-  const stamp = `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}-${pad(now.getHours())}${pad(now.getMinutes())}`;
-  const slug = sanitizeDeviceSlug(deviceLabel);
-
-  const slashIdx = originalPath.lastIndexOf("/");
-  const dir = slashIdx >= 0 ? originalPath.slice(0, slashIdx + 1) : "";
-  const file = slashIdx >= 0 ? originalPath.slice(slashIdx + 1) : originalPath;
-
-  const dotIdx = file.lastIndexOf(".");
-  if (dotIdx > 0) {
-    const stem = file.slice(0, dotIdx);
-    const ext = file.slice(dotIdx);
-    return `${dir}${stem} (conflict-${slug}-${stamp})${ext}`;
-  }
-  return `${dir}${file} (conflict-${slug}-${stamp})`;
 }
 
 export async function mapConcurrent<T, R>(
