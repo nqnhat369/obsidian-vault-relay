@@ -1,7 +1,7 @@
-# Vault Relay — Zero-Trust Edition (`zero-trust` branch)
+# Vault Relay — Zero-Trust Edition (`3.3.0-zero-trust`)
 
-> **🔒 HARDENED PERSONAL EDITION (`zero-trust`):**
-> Stripped down to the smallest, strictest security boundary possible. All OAuth/Device Flow endpoints, repo-listing APIs, `obsidian://` protocol handlers, QR token exports, external browser calls (`window.open`), and public-repository overrides have been **physically removed from source**.
+> **🔒 HARDENED PERSONAL EDITION (`zero-trust` branch):**
+> Stripped down to the smallest, strictest security boundary possible — now with high-contrast Dark & Light Obsidian UI and flat mobile-safe `.zip` packaging. All OAuth/Device Flow endpoints, repo-listing APIs, `obsidian://` protocol handlers, QR token exports, external browser calls (`window.open`), and public-repository overrides have been **physically removed from source**.
 
 ---
 
@@ -19,8 +19,15 @@
    - Syncing to any repository where `private !== true` is **permanently blocked** in code with zero override toggle.
 4. **Zero Inbound Deep-Link Surface:**
    - `qr-svg.ts`, `pair-modal.ts`, and `registerObsidianProtocolHandler("vault-relay-pair")` are completely deleted so external web pages or apps cannot invoke `obsidian://` pairing links.
-5. **Cross-OS & Sync Safety Preserved:**
-   - Keeps exact Git SHA-1 hashing, One-Time First-Sync Safety Check (`Use Cloud Version` vs `Push This Device`), Active-Node Priority + 1-Tap Cloud Restore, Unicode `NFC` normalization, case-collision protection, and Secondary Rate Limit `Retry-After` backoff.
+
+---
+
+## Manual Installation (Mobile & Desktop — Flat `.zip`, No Nested Folder!)
+
+1. Enable **"Show hidden files"** in your file manager so `<Your Vault>/.obsidian` is visible.
+2. Open `.obsidian` and open (or create) the **`plugins`** folder *(lowercase, ending with `s`)*.
+3. Extract `vault-relay-zero-trust.zip` (flat archive — no inner subfolder!) into **`<Your Vault>/.obsidian/plugins/vault-relay/`** so `main.js`, `manifest.json`, and `styles.css` sit directly inside `vault-relay/`.
+4. Restart Obsidian → **Settings → Community plugins** → enable **Vault Relay (Zero-Trust)**.
 
 ---
 

@@ -564,7 +564,7 @@ export function buildLastSyncSummary(snap: SyncSnapshot): string {
   if (snap.pulledCount > 0) parts.push(`↓ ${snap.pulledCount}`);
   if (snap.pushedCount > 0) parts.push(`↑ ${snap.pushedCount}`);
   const removed = snap.trashedCount + snap.deletedRemoteCount;
-  if (removed > 0) parts.push(`✕ ${removed}`);
+  if (removed > 0) parts.push(`− ${removed}`);
   if (snap.overwrites.length > 0) parts.push(`↺ ${snap.overwrites.length} replaced`);
   if (snap.caseCollisionPaths.length > 0) parts.push(`⚠ ${snap.caseCollisionPaths.length} case-dup`);
   return parts.length > 0 ? parts.join("  •  ") : "All notes synced";

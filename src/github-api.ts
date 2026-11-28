@@ -190,7 +190,10 @@ export class GitHubRelayClient {
         if (err instanceof VaultRelayError && err.kind === "untrusted-url") {
           throw err;
         }
-        throw new VaultRelayError("offline", "Offline — waiting for connection");
+        throw new VaultRelayError(
+          "offline",
+          "Connection paused (progress saved) — tap Sync Now to resume"
+        );
       }
 
       if (res.status === 401) {
@@ -230,7 +233,9 @@ export class GitHubRelayClient {
         }
         throw new VaultRelayError(
           "forbidden",
-          "Token lacks 'Contents: Read and write' access to this private repository",
+          method === "GET"
+            ? "Access denied — grant 'Contents: Read and write' for this private repository"
+            : "Write access denied (Read-only token) — set 'Contents: Read and write' on GitHub",
           403
         );
       }

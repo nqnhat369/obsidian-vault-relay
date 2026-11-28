@@ -165,9 +165,15 @@ export class SyncPulseModal extends Modal {
         text: "Outbound traffic is pinned strictly to https://api.github.com/repos/<owner>/<repo> (Private only)."
       });
 
+      box.createEl("label", {
+        cls: "vr-field-label",
+        text: "Private Repository",
+        attr: { for: "vr-zt-repo-input" }
+      });
       const repoInput = box.createEl("input", {
         cls: "vr-pair-input",
         attr: {
+          id: "vr-zt-repo-input",
           type: "text",
           placeholder: "owner/private-vault",
           autocomplete: "off",
@@ -197,11 +203,17 @@ export class SyncPulseModal extends Modal {
           this.render();
         });
       } else {
+        box.createEl("label", {
+          cls: "vr-field-label",
+          text: "Single-Repo Token (Write-only)",
+          attr: { for: "vr-zt-pat-input" }
+        });
         patInput = box.createEl("input", {
           cls: "vr-pair-input",
           attr: {
+            id: "vr-zt-pat-input",
             type: "password",
-            placeholder: "Fine-grained Single-Repo PAT (github_pat_...)",
+            placeholder: "github_pat_...",
             autocomplete: "off",
             spellcheck: "false"
           }
@@ -212,7 +224,15 @@ export class SyncPulseModal extends Modal {
         });
       }
 
-      const modeSelect = box.createEl("select", { cls: "vr-pair-input" });
+      box.createEl("label", {
+        cls: "vr-field-label",
+        text: "Token Storage Mode",
+        attr: { for: "vr-zt-mode-select" }
+      });
+      const modeSelect = box.createEl("select", {
+        cls: "vr-pair-input",
+        attr: { id: "vr-zt-mode-select" }
+      });
       modeSelect.createEl("option", {
         value: "device-local",
         text: "Store token on this device (never in Vault)"
@@ -369,16 +389,21 @@ export class SyncPulseModal extends Modal {
       });
     }
 
-    // ─── 3. Compact Changed File Feed ───
+    // ─── 3. Calm Changed File Feed ───
     if (snap.changes.length > 0) {
       const list = root.createDiv({ cls: "vr-file-list" });
       for (const ch of snap.changes) {
         const row = list.createDiv({ cls: "vr-file-row" });
-        const sym = ch.kind === "pull" ? "↓" : ch.kind === "push" ? "↑" : "✕";
+        const sym = ch.kind === "pull" ? "↓" : ch.kind === "push" ? "↑" : "−";
         const badgeCls =
           ch.kind === "pull" ? "is-pull" : ch.kind === "push" ? "is-push" : "is-del";
         row.createSpan({ cls: `vr-file-badge ${badgeCls}`, text: sym });
         row.createSpan({ cls: "vr-file-path", text: ch.path });
+        if (ch.kind === "trash") {
+          row.createSpan({ cls: "vr-file-note", text: "in Trash" });
+        } else if (ch.kind === "delete-remote") {
+          row.createSpan({ cls: "vr-file-note", text: "removed" });
+        }
       }
     }
 
@@ -394,7 +419,7 @@ export class SyncPulseModal extends Modal {
         const row = owWrap.createDiv({ cls: "vr-overwrite-row" });
         row.createSpan({
           cls: "vr-overwrite-name",
-          text: rec.action === "deleted" ? `✕ ${rec.path}` : rec.path
+          text: rec.action === "deleted" ? `− ${rec.path}` : rec.path
         });
 
         const btns = row.createDiv({ cls: "vr-overwrite-btns" });

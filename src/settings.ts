@@ -178,11 +178,17 @@ export class VaultRelaySettingTab extends PluginSettingTab {
             this.display();
             try {
               const r: RepoAccessReport = await this.plugin.verifyConnection();
-              const perm = r.canPush ? "Read & Write" : "Read-only";
-              this.healthResult = {
-                ok: r.canPush && r.isPrivate,
-                text: `✓ Pinned to ${r.fullName} • Private Locked • Branch '${this.plugin.dataState.branch}' • ${perm}`
-              };
+              if (!r.canPush) {
+                this.healthResult = {
+                  ok: false,
+                  text: `⚠ ${r.fullName} is Read-only — set Repository permissions → Contents to 'Read and write' on GitHub.`
+                };
+              } else {
+                this.healthResult = {
+                  ok: r.isPrivate,
+                  text: `✓ Pinned to ${r.fullName} • Private Locked • Branch '${this.plugin.dataState.branch}' • Read & Write`
+                };
+              }
             } catch (err) {
               this.healthResult = {
                 ok: false,
