@@ -106,19 +106,19 @@ export class GitHubRelayClient {
         body: bodyObj !== undefined ? JSON.stringify(bodyObj) : undefined
       });
     } catch {
-      throw new VaultRelayError("offline", "Ngoại tuyến (kiểm tra 4G / Hotspot)");
+      throw new VaultRelayError("offline", "Offline — check your 4G or Hotspot connection");
     }
 
     if (res.status === 401) {
-      throw new VaultRelayError("auth", "Token không hợp lệ hoặc đã hết hạn", 401);
+      throw new VaultRelayError("auth", "Invalid or expired Access Token", 401);
     }
 
     if (res.status === 403) {
       const remaining = this.headerValue(res.headers, "x-ratelimit-remaining");
       if (remaining === "0") {
-        throw new VaultRelayError("rate-limit", "Chạm giới hạn 5.000 req/giờ của GitHub", 403);
+        throw new VaultRelayError("rate-limit", "GitHub API rate limit reached (5,000 req/hr)", 403);
       }
-      throw new VaultRelayError("forbidden", "Token thiếu quyền Contents: Read & Write", 403);
+      throw new VaultRelayError("forbidden", "Token lacks 'Contents: Read and write' permission", 403);
     }
 
     return res;
@@ -134,10 +134,10 @@ export class GitHubRelayClient {
   async verifyRepoAccess(): Promise<RepoAccessReport> {
     const res = await this.request("GET", this.repoBase);
     if (res.status === 404) {
-      throw new VaultRelayError("not-found", `Không tìm thấy '${this.owner}/${this.repo}'`, 404);
+      throw new VaultRelayError("not-found", `Repository '${this.owner}/${this.repo}' not found`, 404);
     }
     if (res.status >= 400) {
-      throw new VaultRelayError("api", `Lỗi GitHub HTTP ${res.status}`, res.status);
+      throw new VaultRelayError("api", `GitHub HTTP ${res.status}`, res.status);
     }
 
     const data = res.json || {};
@@ -165,10 +165,10 @@ export class GitHubRelayClient {
     if (refRes.status === 404) {
       const repoRes = await this.request("GET", this.repoBase);
       if (repoRes.status === 404) {
-        throw new VaultRelayError("not-found", `Không tìm thấy repo '${this.owner}/${this.repo}'`, 404);
+        throw new VaultRelayError("not-found", `Repository '${this.owner}/${this.repo}' not found`, 404);
       }
       if (repoRes.status >= 400) {
-        throw new VaultRelayError("api", `Lỗi GitHub HTTP ${repoRes.status}`, repoRes.status);
+        throw new VaultRelayError("api", `GitHub HTTP ${repoRes.status}`, repoRes.status);
       }
       const repoInfo = repoRes.json || {};
       if (!repoInfo.size || Number(repoInfo.size) === 0) {
@@ -178,7 +178,7 @@ export class GitHubRelayClient {
       if (defBranch !== this.branch) {
         throw new VaultRelayError(
           "branch-missing",
-          `Nhánh '${this.branch}' không tồn tại (nhánh gốc là '${defBranch}')`,
+          `Branch '${this.branch}' not found (default branch is '${defBranch}')`,
           404
         );
       }
@@ -186,27 +186,27 @@ export class GitHubRelayClient {
     }
 
     if (refRes.status >= 400) {
-      throw new VaultRelayError("api", `Lỗi đọc nhánh HTTP ${refRes.status}`, refRes.status);
+      throw new VaultRelayError("api", `Failed to read branch (HTTP ${refRes.status})`, refRes.status);
     }
 
     const headCommitSha: string = refRes.json?.object?.sha;
     if (!headCommitSha) {
-      throw new VaultRelayError("api", "Thiếu commit SHA từ GitHub");
+      throw new VaultRelayError("api", "Missing head commit SHA from GitHub");
     }
 
     const commitRes = await this.request("GET", `${this.repoBase}/git/commits/${headCommitSha}`);
     if (commitRes.status >= 400) {
-      throw new VaultRelayError("api", `Lỗi đọc commit HTTP ${commitRes.status}`);
+      throw new VaultRelayError("api", `Failed to read commit (HTTP ${commitRes.status})`);
     }
     const baseTreeSha: string = commitRes.json?.tree?.sha;
 
     const treeRes = await this.request("GET", `${this.repoBase}/git/trees/${baseTreeSha}?recursive=1`);
     if (treeRes.status >= 400) {
-      throw new VaultRelayError("api", `Lỗi đọc cây thư mục HTTP ${treeRes.status}`);
+      throw new VaultRelayError("api", `Failed to read tree (HTTP ${treeRes.status})`);
     }
     if (treeRes.json?.truncated) {
       // shortcut: GitHub recursive tree caps at 100,000 entries / 7 MB, upgrade to sub-tree walking if vault exceeds 100k files
-      throw new VaultRelayError("tree-truncated", "Repo vượt quá 100.000 file — dừng an toàn");
+      throw new VaultRelayError("tree-truncated", "Repository exceeds 100,000 files — aborted safely");
     }
 
     const files = new Map<string, string>();
@@ -222,7 +222,7 @@ export class GitHubRelayClient {
   async downloadBlob(sha: string): Promise<Uint8Array> {
     const res = await this.request("GET", `${this.repoBase}/git/blobs/${sha}`);
     if (res.status >= 400 || typeof res.json?.content !== "string") {
-      throw new VaultRelayError("api", `Không tải được blob ${sha.slice(0, 7)}`, res.status);
+      throw new VaultRelayError("api", `Failed to download blob ${sha.slice(0, 7)}`, res.status);
     }
     return base64ToBytes(res.json.content);
   }
@@ -233,7 +233,7 @@ export class GitHubRelayClient {
       encoding: "base64"
     });
     if (res.status >= 400 || typeof res.json?.sha !== "string") {
-      throw new VaultRelayError("api", `Không đẩy được blob (HTTP ${res.status})`, res.status);
+      throw new VaultRelayError("api", `Failed to upload blob (HTTP ${res.status})`, res.status);
     }
     return res.json.sha;
   }
@@ -250,7 +250,7 @@ export class GitHubRelayClient {
       branch: this.branch
     });
     if (res.status >= 400) {
-      throw new VaultRelayError("api", `Lỗi khởi tạo repo trống (HTTP ${res.status})`, res.status);
+      throw new VaultRelayError("api", `Failed to initialize empty repository (HTTP ${res.status})`, res.status);
     }
     const commitSha: string = res.json?.commit?.sha;
     const blobSha: string = res.json?.content?.sha;
@@ -262,7 +262,7 @@ export class GitHubRelayClient {
     }
 
     if (!commitSha || !treeSha || !blobSha) {
-      throw new VaultRelayError("api", "Thiếu thông tin commit khởi tạo");
+      throw new VaultRelayError("api", "Incomplete initial commit response from GitHub");
     }
     return { commitSha, treeSha, blobSha };
   }
@@ -287,10 +287,10 @@ export class GitHubRelayClient {
       tree: treeEntries
     });
     if (treeRes.status === 422) {
-      throw new VaultRelayError("stale-blob", "Blob đệm hết hạn", 422);
+      throw new VaultRelayError("stale-blob", "Cached blob expired", 422);
     }
     if (treeRes.status >= 400 || typeof treeRes.json?.sha !== "string") {
-      throw new VaultRelayError("api", `Lỗi tạo cây Git (HTTP ${treeRes.status})`, treeRes.status);
+      throw new VaultRelayError("api", `Failed to create Git tree (HTTP ${treeRes.status})`, treeRes.status);
     }
 
     const commitRes = await this.request("POST", `${this.repoBase}/git/commits`, {
@@ -299,7 +299,7 @@ export class GitHubRelayClient {
       parents: [params.headCommitSha]
     });
     if (commitRes.status >= 400 || typeof commitRes.json?.sha !== "string") {
-      throw new VaultRelayError("api", `Lỗi tạo commit (HTTP ${commitRes.status})`, commitRes.status);
+      throw new VaultRelayError("api", `Failed to create commit (HTTP ${commitRes.status})`, commitRes.status);
     }
 
     const newCommitSha: string = commitRes.json.sha;
@@ -310,10 +310,10 @@ export class GitHubRelayClient {
     });
 
     if (refRes.status === 422) {
-      throw new VaultRelayError("non-fast-forward", "Thiết bị khác vừa đẩy commit mới cùng lúc", 422);
+      throw new VaultRelayError("non-fast-forward", "Another device pushed concurrently", 422);
     }
     if (refRes.status >= 400) {
-      throw new VaultRelayError("api", `Lỗi cập nhật nhánh (HTTP ${refRes.status})`, refRes.status);
+      throw new VaultRelayError("api", `Failed to update branch ref (HTTP ${refRes.status})`, refRes.status);
     }
 
     return newCommitSha;

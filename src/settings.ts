@@ -21,19 +21,19 @@ export class VaultRelaySettingTab extends PluginSettingTab {
 
     const root = containerEl.createDiv({ cls: "vr-settings" });
 
-    // ─── Collapsible Built-in Guide (All documentation lives neatly here) ───
+    // ─── Collapsible Built-in Guide ───
     const guide = root.createEl("details", {
       cls: "vr-details",
       attr: !this.plugin.isConfigured() ? { open: "open" } : {}
     });
-    guide.createEl("summary", { text: "Hướng dẫn thiết lập 30s & Quy tắc đồng bộ" });
+    guide.createEl("summary", { text: "Quick Setup (30s) & Sync Rules" });
     const ol = guide.createEl("ol", { cls: "vr-guide-list" });
     ol.createEl("li").innerHTML =
-      "<strong>Tạo Token:</strong> GitHub → Settings → Developer settings → Fine-grained tokens → chọn đúng <strong>1 repo private</strong> → bật quyền <strong>Contents: Read and write</strong>.";
+      "<strong>Create Token:</strong> GitHub → Settings → Developer settings → Fine-grained tokens → select <strong>1 private repository</strong> → grant <strong>Contents: Read and write</strong>.";
     ol.createEl("li").innerHTML =
-      "<strong>Quy tắc 3 Ốc Đảo:</strong> Điện thoại, Laptop và GitHub độc lập. Máy nào bấm Đồng bộ là <strong>cửa trên</strong> cho các file máy đó đã chạm (thêm/sửa/xoá), đồng thời tự kéo về các bài mới máy này chưa đụng.";
+      "<strong>Active-Node Priority:</strong> Devices and GitHub stay independent until synced. The device triggering Sync wins on every file it touched (added/edited/deleted), while untouched updates from other devices pull down automatically.";
     ol.createEl("li").innerHTML =
-      "<strong>Không sinh file rác:</strong> Không bao giờ tạo file <code>(conflict-...)</code>. Nếu đè trúng bài máy kia vừa sửa, cửa sổ hiện nút <strong>Hoàn tác</strong> (khôi phục ngay từ kho GitHub bằng 1 chạm).";
+      "<strong>Zero Clutter:</strong> Never creates <code>(conflict-...)</code> files. Overwritten remote edits surface a 1-tap <strong>Undo</strong> button backed directly by GitHub's blob history.";
 
     // ─── Card 1: GitHub Storage Layer ───
     const repoCard = root.createDiv({ cls: "vr-card" });
@@ -41,12 +41,12 @@ export class VaultRelaySettingTab extends PluginSettingTab {
     const repoTitle = repoHead.createEl("h3", { cls: "vr-card-title" });
     const ghIcon = repoTitle.createSpan({ attr: { "aria-hidden": "true" } });
     setIcon(ghIcon, "cloud");
-    repoTitle.createSpan({ text: "Kho GitHub" });
-    repoHead.createSpan({ cls: "vr-tag", text: "Token lưu riêng trên máy" });
+    repoTitle.createSpan({ text: "GitHub Repository" });
+    repoHead.createSpan({ cls: "vr-tag", text: "Device-local token" });
 
     new Setting(repoCard)
-      .setName("Repo")
-      .setDesc("owner/repo hoặc link GitHub")
+      .setName("Repository")
+      .setDesc("owner/repo or GitHub URL")
       .addText((text) =>
         text
           .setPlaceholder("owner/my-vault")
@@ -66,7 +66,7 @@ export class VaultRelaySettingTab extends PluginSettingTab {
       );
 
     new Setting(repoCard)
-      .setName("Nhánh")
+      .setName("Branch")
       .addText((text) =>
         text
           .setPlaceholder("main")
@@ -98,16 +98,16 @@ export class VaultRelaySettingTab extends PluginSettingTab {
     tokenSetting.addExtraButton((btn) =>
       btn
         .setIcon(this.showToken ? "eye-off" : "eye")
-        .setTooltip(this.showToken ? "Ẩn" : "Hiện")
+        .setTooltip(this.showToken ? "Hide" : "Show")
         .onClick(() => {
           this.showToken = !this.showToken;
           this.display();
         })
     );
 
-    new Setting(repoCard).setName("Kết nối").addButton((btn) =>
+    new Setting(repoCard).setName("Connection").addButton((btn) =>
       btn
-        .setButtonText(this.testingConnection ? "Đang thử..." : "Kiểm tra")
+        .setButtonText(this.testingConnection ? "Checking..." : "Verify")
         .setCta()
         .setDisabled(this.testingConnection)
         .onClick(async () => {
@@ -116,7 +116,7 @@ export class VaultRelaySettingTab extends PluginSettingTab {
           try {
             const r: RepoAccessReport = await this.plugin.verifyConnection();
             const vis = r.isPrivate ? "Private" : "Public";
-            const perm = r.canPush ? "Read/Write" : "Chỉ Read";
+            const perm = r.canPush ? "Read/Write" : "Read-only";
             const quota = r.rateRemaining !== null ? ` • Quota ${r.rateRemaining}` : "";
             this.healthResult = {
               ok: r.canPush,
@@ -147,12 +147,12 @@ export class VaultRelaySettingTab extends PluginSettingTab {
     const devTitle = devHead.createEl("h3", { cls: "vr-card-title" });
     const devIcon = devTitle.createSpan({ attr: { "aria-hidden": "true" } });
     setIcon(devIcon, "smartphone");
-    devTitle.createSpan({ text: "Thiết bị này" });
-    devHead.createSpan({ cls: "vr-tag", text: "Độc lập từng máy" });
+    devTitle.createSpan({ text: "This Device" });
+    devHead.createSpan({ cls: "vr-tag", text: "Per-device" });
 
-    new Setting(devCard).setName("Tên máy").addText((text) =>
+    new Setting(devCard).setName("Device name").addText((text) =>
       text
-        .setPlaceholder("Xiaomi / Laptop")
+        .setPlaceholder("Mobile / Laptop")
         .setValue(this.plugin.deviceConfig.deviceLabel)
         .onChange((val) => {
           this.plugin.deviceConfig.deviceLabel = val.trim() || "Device";
@@ -161,11 +161,11 @@ export class VaultRelaySettingTab extends PluginSettingTab {
     );
 
     new Setting(devCard)
-      .setName("Chế độ")
+      .setName("Sync mode")
       .addDropdown((drop) =>
         drop
-          .addOption("manual", "Thủ công (Bấm mới đồng bộ)")
-          .addOption("smart-auto", "Tự động (Khi mở / chuyển lại app + sau ngừng gõ)")
+          .addOption("manual", "Manual (Sync on click)")
+          .addOption("smart-auto", "Smart Auto (On open/focus + idle push)")
           .setValue(this.plugin.deviceConfig.triggerMode)
           .onChange((val) => {
             this.plugin.deviceConfig.triggerMode = val as TriggerMode;
@@ -176,7 +176,7 @@ export class VaultRelaySettingTab extends PluginSettingTab {
       );
 
     if (this.plugin.deviceConfig.triggerMode === "smart-auto") {
-      new Setting(devCard).setName("Tự đồng bộ khi mở / quay lại app").addToggle((tog) =>
+      new Setting(devCard).setName("Sync on app open / focus").addToggle((tog) =>
         tog.setValue(this.plugin.deviceConfig.autoPullOnOpen).onChange((val) => {
           this.plugin.deviceConfig.autoPullOnOpen = val;
           this.plugin.saveDeviceConfig();
@@ -184,7 +184,7 @@ export class VaultRelaySettingTab extends PluginSettingTab {
       );
 
       new Setting(devCard)
-        .setName("Chờ ngừng gõ (giây)")
+        .setName("Idle push delay (seconds)")
         .addSlider((slider) =>
           slider
             .setLimits(10, 120, 5)
@@ -199,11 +199,11 @@ export class VaultRelaySettingTab extends PluginSettingTab {
 
     // ─── Advanced Accordion ───
     const adv = root.createEl("details", { cls: "vr-details" });
-    adv.createEl("summary", { text: "Nâng cao" });
+    adv.createEl("summary", { text: "Advanced" });
 
     new Setting(adv)
-      .setName("Đồng bộ .obsidian")
-      .setDesc("Tự loại trừ workspace*.json, cache & Token")
+      .setName("Sync .obsidian config")
+      .setDesc("Excludes workspace*.json, cache & Token")
       .addToggle((tog) =>
         tog.setValue(this.plugin.dataState.syncObsidianConfig).onChange(async (val) => {
           this.plugin.dataState.syncObsidianConfig = val;
@@ -213,7 +213,7 @@ export class VaultRelaySettingTab extends PluginSettingTab {
       );
 
     new Setting(adv)
-      .setName("Giới hạn mỗi file (MB)")
+      .setName("Max file size (MB)")
       .addSlider((slider) =>
         slider
           .setLimits(5, 50, 5)
@@ -226,10 +226,10 @@ export class VaultRelaySettingTab extends PluginSettingTab {
       );
 
     new Setting(adv)
-      .setName("Bộ nhớ đối chiếu")
-      .setDesc("Không xoá file trong Vault")
+      .setName("Sync baseline cache")
+      .setDesc("Does not delete Vault files")
       .addButton((btn) =>
-        btn.setButtonText("Đặt lại").onClick(async () => {
+        btn.setButtonText("Reset").onClick(async () => {
           await this.plugin.resetSyncBaselineCache();
           this.display();
         })

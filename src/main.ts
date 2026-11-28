@@ -79,7 +79,7 @@ export default class VaultRelayPlugin extends Plugin implements SyncPulseModalHo
   async onload(): Promise<void> {
     await this.loadAllConfigs();
 
-    this.ribbonIconEl = this.addRibbonIcon("refresh-cw", "Vault Relay: Đồng bộ", () => {
+    this.ribbonIconEl = this.addRibbonIcon("refresh-cw", "Vault Relay: Sync", () => {
       this.openSyncPulseModal(true);
     });
 
@@ -109,13 +109,13 @@ export default class VaultRelayPlugin extends Plugin implements SyncPulseModalHo
 
     this.addCommand({
       id: "sync-now",
-      name: "Đồng bộ ngay",
+      name: "Sync now",
       callback: () => this.openSyncPulseModal(true)
     });
 
     this.addCommand({
       id: "open-sync-center",
-      name: "Mở cửa sổ trạng thái",
+      name: "Open status window",
       callback: () => this.openSyncPulseModal(false)
     });
 
@@ -126,7 +126,6 @@ export default class VaultRelayPlugin extends Plugin implements SyncPulseModalHo
     this.registerEvent(this.app.vault.on("delete", () => this.onLocalVaultActivity()));
     this.registerEvent(this.app.vault.on("rename", () => this.onLocalVaultActivity()));
 
-    // Simultaneous 3-node online support: smooth pull/sync when switching back to Obsidian
     this.registerDomEvent(document, "visibilitychange", () => {
       if (document.visibilityState === "visible") {
         this.maybeRunAutoResumeSync();
@@ -219,7 +218,6 @@ export default class VaultRelayPlugin extends Plugin implements SyncPulseModalHo
       recentOverwrites: Array.isArray(raw?.recentOverwrites) ? [...raw.recentOverwrites] : []
     };
 
-    // Strip any legacy fields cleanly
     const legacyRecord = this.dataState as unknown as Record<string, unknown>;
     if ("pat" in legacyRecord || "activeConflicts" in legacyRecord) {
       delete legacyRecord.pat;
@@ -250,7 +248,7 @@ export default class VaultRelayPlugin extends Plugin implements SyncPulseModalHo
     this.dataState.recentOverwrites = [];
     await this.persistVaultData();
     await this.refreshPendingCountQuietly();
-    new Notice("Đã đặt lại bộ nhớ đối chiếu.");
+    new Notice("Sync baseline cache reset.");
   }
 
   // ─── SyncPulseModalHost ───
@@ -321,10 +319,10 @@ export default class VaultRelayPlugin extends Plugin implements SyncPulseModalHo
       });
       if (restored) {
         this.snapshot.overwrites = this.snapshot.overwrites.filter((o) => o.id !== overwriteId);
-        new Notice(`Đã khôi phục '${restored.path}' từ GitHub.`);
+        new Notice(`Restored '${restored.path}' from GitHub.`);
       }
     } catch (err) {
-      new Notice(`Hoàn tác thất bại: ${err instanceof Error ? err.message : String(err)}`);
+      new Notice(`Undo failed: ${err instanceof Error ? err.message : String(err)}`);
     } finally {
       this.isMutatingDisk = false;
       await this.refreshPendingCountQuietly();
@@ -352,10 +350,10 @@ export default class VaultRelayPlugin extends Plugin implements SyncPulseModalHo
   private buildGitHubClient(): GitHubRelayClient {
     const parsed = parseRepoSlug(this.dataState.repo);
     if (!parsed) {
-      throw new VaultRelayError("not-found", "Sai định dạng owner/repo");
+      throw new VaultRelayError("not-found", "Invalid owner/repo format");
     }
     if (!this.deviceConfig.pat.trim()) {
-      throw new VaultRelayError("auth", "Chưa điền Access Token");
+      throw new VaultRelayError("auth", "Missing Access Token");
     }
     return new GitHubRelayClient({
       owner: parsed.owner,
@@ -374,7 +372,7 @@ export default class VaultRelayPlugin extends Plugin implements SyncPulseModalHo
     if (this.snapshot.running) return;
     if (!this.isConfigured()) {
       if (!opts.silentBackground) {
-        new Notice("Hãy điền Repo & Token trong Cài đặt Vault Relay.");
+        new Notice("Configure Repository & Access Token in Vault Relay settings.");
       }
       return;
     }
@@ -408,7 +406,7 @@ export default class VaultRelayPlugin extends Plugin implements SyncPulseModalHo
       if (opts.silentBackground) {
         if (finalSnap.overwrites.length > 0) {
           new Notice(
-            `Vault Relay: Đã ghi đè ${finalSnap.overwrites.length} file — mở Vault Relay nếu cần Hoàn tác.`
+            `Vault Relay: Overwrote ${finalSnap.overwrites.length} file(s) — open Vault Relay to Undo if needed.`
           );
         } else if (finalSnap.changes.length > 0) {
           new Notice(`Vault Relay: ${this.dataState.lastSyncSummary}`);
@@ -445,12 +443,12 @@ export default class VaultRelayPlugin extends Plugin implements SyncPulseModalHo
     const owCount = this.dataState.recentOverwrites.length;
     if (this.ribbonIconEl) {
       const tip = !this.isConfigured()
-        ? "Vault Relay: Chưa cấu hình"
+        ? "Vault Relay: Not configured"
         : this.snapshot.running
-          ? "Vault Relay: Đang đồng bộ..."
+          ? "Vault Relay: Syncing..."
           : this.pendingLocalChanges > 0
-            ? `Vault Relay: ${this.pendingLocalChanges} chờ đẩy`
-            : "Vault Relay: Đã đồng bộ";
+            ? `Vault Relay: ${this.pendingLocalChanges} pending`
+            : "Vault Relay: Up to date";
       this.ribbonIconEl.setAttribute("aria-label", tip);
     }
 
@@ -459,13 +457,13 @@ export default class VaultRelayPlugin extends Plugin implements SyncPulseModalHo
     this.statusDotEl.className = "vr-dot";
     if (!this.isConfigured()) {
       this.statusDotEl.addClass("is-dirty");
-      this.statusTextEl.setText("Vault Relay • Cài đặt");
+      this.statusTextEl.setText("Vault Relay • Setup");
       return;
     }
 
     if (this.snapshot.running) {
       this.statusDotEl.addClass("is-running");
-      this.statusTextEl.setText("Vault Relay • Đang chạy");
+      this.statusTextEl.setText("Vault Relay • Syncing");
       return;
     }
 

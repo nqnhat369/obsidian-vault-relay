@@ -80,13 +80,13 @@ export const DEFAULT_VAULT_RELAY_DATA: VaultRelayData = {
   recentOverwrites: [],
   lastSyncAt: null,
   lastSyncCommitSha: null,
-  lastSyncSummary: "Sẵn sàng"
+  lastSyncSummary: "Ready"
 };
 
 export function createDefaultDeviceConfig(isMobile: boolean): DeviceLocalConfig {
   return {
     pat: "",
-    deviceLabel: isMobile ? "Xiaomi" : "Laptop",
+    deviceLabel: isMobile ? "Mobile" : "Laptop",
     triggerMode: "manual",
     autoPullOnOpen: true,
     autoPushIdleSec: 20
@@ -97,7 +97,7 @@ export function createIdleSnapshot(): SyncSnapshot {
   return {
     running: false,
     stage: "idle",
-    statusLine: "Sẵn sàng",
+    statusLine: "Ready",
     progressRatio: null,
     pulledCount: 0,
     trashedCount: 0,

@@ -94,7 +94,7 @@ export class SyncPulseModal extends Modal {
     const device = this.host.getDeviceConfig();
     const configured = this.host.isConfigured();
 
-    // ─── 1. Topology Strip: [ Device ] ⇄ [ Repo • Branch ] ───
+    // ─── 1. Topology Strip: [ Device ] ⇄ [ Repo:Branch ] ───
     const topo = root.createDiv({ cls: "vr-topo-bar" });
     const nodes = topo.createDiv({ cls: "vr-nodes" });
 
@@ -114,14 +114,14 @@ export class SyncPulseModal extends Modal {
     setIcon(ghIcon, "cloud");
     repoPill.createSpan({
       cls: "vr-mono",
-      text: configured ? `${this.host.getRepoLabel()}:${this.host.getBranchLabel()}` : "Chưa cấu hình"
+      text: configured ? `${this.host.getRepoLabel()}:${this.host.getBranchLabel()}` : "Not configured"
     });
 
     if (!configured) {
       const footer = root.createDiv({ cls: "vr-footer" });
       const btn = footer.createEl("button", {
         cls: "vr-btn vr-btn-accent vr-btn-main",
-        text: "Mở Cài đặt"
+        text: "Open Settings"
       });
       btn.addEventListener("click", () => {
         this.close();
@@ -138,7 +138,7 @@ export class SyncPulseModal extends Modal {
     const stepsRow = stageBox.createDiv({ cls: "vr-stage-steps" });
     const rank = this.stageRank(snap.stage);
     this.renderStageLabel(stepsRow, "GitHub", 1, rank, snap.running);
-    this.renderStageLabel(stepsRow, "So khớp", 2, rank, snap.running);
+    this.renderStageLabel(stepsRow, "Diff", 2, rank, snap.running);
     this.renderStageLabel(stepsRow, "Commit", 3, rank, snap.running);
 
     const track = stageBox.createDiv({ cls: "vr-track" });
@@ -152,7 +152,7 @@ export class SyncPulseModal extends Modal {
       statusRow.createSpan({ cls: "vr-sha-tag", text: snap.commitSha.slice(0, 7) });
     }
 
-    // ─── 3. Compact Changed File Feed (Only when files actually moved) ───
+    // ─── 3. Compact Changed File Feed ───
     if (snap.changes.length > 0) {
       const list = root.createDiv({ cls: "vr-file-list" });
       for (const ch of snap.changes) {
@@ -165,12 +165,12 @@ export class SyncPulseModal extends Modal {
       }
     }
 
-    // ─── 4. Overwrite Undo Strip (Only when active node overwrote newer GitHub file) ───
+    // ─── 4. Overwrite Undo Strip ───
     if (overwrites.length > 0) {
       const owWrap = root.createDiv({ cls: "vr-overwrite-list" });
       owWrap.createDiv({
         cls: "vr-overwrite-label",
-        text: `Đã ưu tiên máy này trên ${overwrites.length} file có bản mới ở GitHub`
+        text: `Overwrote ${overwrites.length} newer remote file${overwrites.length > 1 ? "s" : ""}`
       });
 
       for (const rec of overwrites) {
@@ -185,7 +185,7 @@ export class SyncPulseModal extends Modal {
 
         const undoBtn = btns.createEl("button", {
           cls: "vr-btn vr-btn-sm vr-btn-accent",
-          text: isBusy ? "..." : "Hoàn tác"
+          text: isBusy ? "..." : "Undo"
         });
         undoBtn.disabled = isBusy || snap.running;
         undoBtn.addEventListener("click", async () => {
@@ -214,7 +214,7 @@ export class SyncPulseModal extends Modal {
         const dismissBtn = btns.createEl("button", {
           cls: "vr-btn vr-btn-sm",
           text: "×",
-          attr: { "aria-label": "Ẩn thông báo này" }
+          attr: { "aria-label": "Dismiss" }
         });
         dismissBtn.addEventListener("click", () => {
           this.userPinnedOpen = true;
@@ -227,8 +227,8 @@ export class SyncPulseModal extends Modal {
     // ─── 5. Auto-close subtle line & Primary Action ───
     if (this.autoCloseTimer !== null && !this.userPinnedOpen && !snap.running) {
       const hint = root.createDiv({ cls: "vr-autoclose-hint" });
-      hint.createSpan({ text: "Tự đóng..." });
-      const keepBtn = hint.createEl("button", { cls: "vr-link-btn", text: "Giữ mở" });
+      hint.createSpan({ text: "Auto-closing..." });
+      const keepBtn = hint.createEl("button", { cls: "vr-link-btn", text: "Keep open" });
       keepBtn.addEventListener("click", () => {
         this.userPinnedOpen = true;
         this.cancelAutoClose();
@@ -239,7 +239,7 @@ export class SyncPulseModal extends Modal {
     const footer = root.createDiv({ cls: "vr-footer" });
     const syncBtn = footer.createEl("button", {
       cls: "vr-btn vr-btn-accent vr-btn-main",
-      text: snap.running ? "Đang đồng bộ..." : "Đồng bộ"
+      text: snap.running ? "Syncing..." : "Sync"
     });
     syncBtn.disabled = snap.running;
     syncBtn.addEventListener("click", () => {

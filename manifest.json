@@ -1,9 +1,9 @@
 {
   "id": "vault-relay",
   "name": "Vault Relay",
-  "version": "1.1.0",
+  "version": "2.0.0",
   "minAppVersion": "1.5.0",
-  "description": "Zero-.git Obsidian ↔ Private GitHub sync. Active-node priority, native theme UI, device-local PAT, 4G drop resume, and 1-tap GitHub blob undo.",
+  "description": "Zero-.git Obsidian to private GitHub sync. Active-node priority, native theme UI, device-local PAT security, 4G drop resume, and 1-tap GitHub blob undo.",
   "author": "alann5245-crypto",
   "authorUrl": "https://github.com/alann5245-crypto",
   "isDesktopOnly": false

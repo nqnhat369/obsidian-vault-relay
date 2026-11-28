@@ -93,12 +93,12 @@ export async function countPendingLocalChanges(
 }
 
 /**
- * Active-Node-Wins ("Ông bấm đồng bộ là cửa trên") reconciliation engine:
+ * Active-Node-Wins reconciliation engine:
  * - Untouched files on this device (L === B): Pull new/updated remote files, move remotely-deleted files to .trash.
  * - Touched files on this device (L !== B): Active device wins 100% (pushes new/edited, deletes locally-removed on GitHub).
- *   Zero (conflict-...) files are ever created. If a touched file overwrites or deletes newer remote work (R !== B),
- *   records an OverwriteRecord pointing to the exact GitHub blob SHA for 1-tap instant undo.
- * - Simultaneous 3-node online safety: Automatically rebases once on HTTP 422 non-fast-forward without re-uploading blobs.
+ *   Zero (conflict-...) files are ever created. Overwritten newer remote files record an OverwriteRecord
+ *   referencing the exact GitHub blob SHA for 1-tap instant undo.
+ * - Simultaneous 3-node online safety: Auto-rebases once on HTTP 422 non-fast-forward without re-uploading blobs.
  */
 export async function runThreeStepSync(ctx: SyncRunContext): Promise<SyncSnapshot> {
   const snap = createIdleSnapshot();
@@ -110,7 +110,7 @@ export async function runThreeStepSync(ctx: SyncRunContext): Promise<SyncSnapsho
     for (let attempt = 0; attempt < 2; attempt++) {
       // ─── STAGE 1: Scan GitHub & Pull Untouched Remote Changes ───
       snap.stage = "scan";
-      snap.statusLine = attempt === 0 ? "Đang quét kho GitHub..." : "Đang đồng bộ gộp đầu nhánh mới...";
+      snap.statusLine = attempt === 0 ? "Scanning GitHub..." : "Rebasing onto latest branch...";
       snap.progressRatio = 0.1;
       emit(ctx, snap);
 
@@ -123,7 +123,6 @@ export async function runThreeStepSync(ctx: SyncRunContext): Promise<SyncSnapsho
         }
       }
 
-      // Hash local files via mtime/size cache
       const rawLocalStats = await ctx.vault.listFiles(ctx.data.syncObsidianConfig);
       const localMap = new Map<string, { sha: string; stat: LocalFileStat }>();
       const oversizedSet = new Set<string>();
@@ -208,7 +207,7 @@ export async function runThreeStepSync(ctx: SyncRunContext): Promise<SyncSnapsho
           continue;
         }
 
-        // 1. Untouched on this device (L === B, including both undefined): GitHub flows in!
+        // 1. Untouched on this device (L === B): GitHub flows in
         if (L === B) {
           if (!L && R) {
             toPull.push({ path, remoteSha: R });
@@ -220,9 +219,8 @@ export async function runThreeStepSync(ctx: SyncRunContext): Promise<SyncSnapsho
           continue;
         }
 
-        // 2. Touched on this device (L !== B): ACTIVE NODE IS BOSS!
+        // 2. Touched on this device (L !== B): Active device wins 100%
         if (L) {
-          // Local added (!B) or local modified (B && L !== B) -> Push local to GitHub
           const didOverwriteNewerRemote = Boolean(R && R !== L && R !== B);
           toPush.push({
             path,
@@ -231,7 +229,6 @@ export async function runThreeStepSync(ctx: SyncRunContext): Promise<SyncSnapsho
             overwrittenRemoteSha: didOverwriteNewerRemote ? R : undefined
           });
         } else {
-          // Local deleted (!L && B exists)
           if (R) {
             const didDeleteNewerRemote = R !== B;
             toDeleteRemote.push({
@@ -249,7 +246,6 @@ export async function runThreeStepSync(ctx: SyncRunContext): Promise<SyncSnapsho
         await ctx.saveData();
       }
 
-      // Pull untouched new/updated files from GitHub (per-file checkpointed for 4G resilience)
       if (toPull.length > 0) {
         let pulledDone = 0;
         await mapConcurrent(toPull, MOBILE_SAFE_CONCURRENCY, async (item) => {
@@ -264,7 +260,7 @@ export async function runThreeStepSync(ctx: SyncRunContext): Promise<SyncSnapsho
           pulledDone++;
           snap.pulledCount++;
           snap.changes.push({ path: item.path, kind: "pull" });
-          snap.statusLine = `Đang kéo ${pulledDone}/${toPull.length}: ${item.path}`;
+          snap.statusLine = `Pulling ${pulledDone}/${toPull.length}: ${item.path}`;
           snap.progressRatio = 0.15 + 0.35 * (pulledDone / toPull.length);
           emit(ctx, snap);
           await ctx.saveData();
@@ -285,7 +281,9 @@ export async function runThreeStepSync(ctx: SyncRunContext): Promise<SyncSnapsho
       const totalLocalOps = toPush.length + toDeleteRemote.length;
       snap.progressRatio = totalLocalOps > 0 ? 0.55 : 1;
       snap.statusLine =
-        totalLocalOps > 0 ? `Chuẩn bị đẩy ${totalLocalOps} thay đổi...` : "Không có thay đổi cần đẩy";
+        totalLocalOps > 0
+          ? `Preparing ${totalLocalOps} change${totalLocalOps > 1 ? "s" : ""}...`
+          : "Up to date";
       emit(ctx, snap);
 
       if (totalLocalOps === 0) {
@@ -349,14 +347,14 @@ export async function runThreeStepSync(ctx: SyncRunContext): Promise<SyncSnapsho
               const remoteBlobSha = await ctx.client.uploadBlob(bytes);
               ctx.data.uploadedBlobCache[remoteBlobSha] = nowFn().getTime();
               uploadedSoFar++;
-              snap.statusLine = `Đang đẩy ${uploadedSoFar}/${toUploadEntries.length}: ${samplePath}`;
+              snap.statusLine = `Uploading ${uploadedSoFar}/${toUploadEntries.length}: ${samplePath}`;
               snap.progressRatio = 0.6 + 0.32 * (uploadedSoFar / toUploadEntries.length);
               emit(ctx, snap);
               await ctx.saveData();
             });
           }
 
-          snap.statusLine = "Đang chốt commit trên GitHub...";
+          snap.statusLine = "Committing to GitHub...";
           snap.progressRatio = 0.95;
           emit(ctx, snap);
 
@@ -376,7 +374,6 @@ export async function runThreeStepSync(ctx: SyncRunContext): Promise<SyncSnapsho
           if (err instanceof VaultRelayError && err.kind === "stale-blob") {
             finalCommitSha = await pushWithBlobCache(false);
           } else if (err instanceof VaultRelayError && err.kind === "non-fast-forward" && attempt === 0) {
-            // Simultaneous push from the other online device! Loop to attempt=1, pull new untouched files & commit cleanly on top.
             continue;
           } else {
             throw err;
@@ -467,8 +464,8 @@ export function buildLastSyncSummary(snap: SyncSnapshot): string {
   if (snap.pushedCount > 0) parts.push(`↑ ${snap.pushedCount}`);
   const removed = snap.trashedCount + snap.deletedRemoteCount;
   if (removed > 0) parts.push(`✕ ${removed}`);
-  if (snap.overwrites.length > 0) parts.push(`↺ ${snap.overwrites.length} ghi đè`);
-  return parts.length > 0 ? parts.join("  •  ") : "Đã đồng bộ";
+  if (snap.overwrites.length > 0) parts.push(`↺ ${snap.overwrites.length} overwritten`);
+  return parts.length > 0 ? parts.join("  •  ") : "Up to date";
 }
 
 /**
@@ -507,7 +504,7 @@ export async function undoOverwriteFromGitHub(params: {
         baseTreeSha: remoteSnap.baseTreeSha,
         upserts: [{ path: rec.path, sha: targetBlobSha }],
         deletions: [],
-        message: `Vault Relay (${params.device.deviceLabel}): hoàn tác ${rec.path}`
+        message: `Vault Relay (${params.device.deviceLabel}): restore ${rec.path}`
       });
     } catch (err) {
       if (err instanceof VaultRelayError && err.kind === "stale-blob") {
@@ -517,7 +514,7 @@ export async function undoOverwriteFromGitHub(params: {
           baseTreeSha: remoteSnap.baseTreeSha,
           upserts: [{ path: rec.path, sha: targetBlobSha }],
           deletions: [],
-          message: `Vault Relay (${params.device.deviceLabel}): hoàn tác ${rec.path}`
+          message: `Vault Relay (${params.device.deviceLabel}): restore ${rec.path}`
         });
       } else {
         throw err;
