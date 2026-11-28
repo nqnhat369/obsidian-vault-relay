@@ -9,9 +9,10 @@ Zero-`.git`, zero-dependency Obsidian ↔ Private GitHub sync plugin built for *
 
 ---
 
-## Key Capabilities (v3.2.0)
+## Key Capabilities (v3.2.1)
 
-- **100% Self-Owned Auth (Zero Third-Party OAuth Risk):** Connect right from the Sync window via a pre-filled, private-to-your-account **GitHub App Device Flow** (`Contents: Read and write` on **only 1 selected repository**, with automatic client-side `ghr_` token refresh) — **or** paste a **Single-Repo Fine-grained Token** directly. No shared third-party OAuth App ever touches your account.
+- **100% Self-Owned Auth with Built-in Step-by-Step Guide:** Connect via your own personal **OAuth App (`Ov23li...`)** or **Single-Repo GitHub App (`Iv23li...`)** using the field-by-field guide built right into Obsidian Settings (`Application name`, `https://obsidian.md`, `☑ Enable Device Flow`), with automatic client-side `ghr_` token refresh — **or** paste a **Single-Repo Fine-grained Token** directly.
+- **Instant Bidirectional Pull & Push (Zero Cache Lag):** Authoritative branch-ref detection (`HTTP 409/404` instead of lagging `repo.size === 0` KB metrics) + `no-cache` cache-busting so notes created on GitHub or another device pull down immediately on both Desktop and Android/iOS.
 - **One-Time First-Sync Safety Check:** When connecting a populated 2nd device to an existing cloud repository with differing notes, Vault Relay pauses once to let you choose **Use Cloud Version** (moving local drafts safely to Obsidian Trash) vs **Push This Device**.
 - **Zero-Touch Branch Detection (`main` / `master`):** Automatically detects and tracks your repository's default branch without manual setup.
 - **Public Repository Safety Lock:** Automatically blocks syncing if the target repository is **Public**, preventing accidental publication of private notes.
@@ -36,11 +37,12 @@ Vault Relay is intentionally minimal. Before installing, confirm it fits your wo
 
 ---
 
-## Quick Setup (30s)
+## Quick Setup (30s — Full Guide Built Into Settings)
 
-1. Click the **Vault Relay** ribbon icon in Obsidian.
-2. Create your 1-click pre-filled personal GitHub App (or click **Paste Single-Repo Token →**), authorize, and pick your **1 Private Vault repository**.
-3. On your 2nd device (Android/iOS), open `Settings → Vault Relay → Pair Mobile (QR)` on your laptop and scan the 60s QR code.
+1. Open **Settings → Vault Relay** (or click the **Vault Relay** ribbon icon) and follow the built-in step-by-step guide:
+   - Click **1A. Open OAuth App Form ↗** (type any **Application name**, paste **`https://obsidian.md`** for **Homepage URL** & **Redirect URI** leaving *Allow wildcard matching* ☐ unchecked, tick **☑ Enable Device Flow**, leave *Expire user access tokens* ☐ unchecked → click **Register application**).
+   - Copy **only** your **Client ID** (`Ov23li...` or `Iv23li...`), paste it into Vault Relay, click **Sign in with GitHub**, and select your **1 Private Vault repository**.
+2. On your 2nd device (Android/iOS), open `Settings → Vault Relay → Pair Mobile (QR)` on your laptop and scan the 60s QR code.
 
 ---
 

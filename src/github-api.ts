@@ -6,10 +6,28 @@ import { base64ToBytes, bytesToBase64 } from "./crypto-git.ts";
  */
 export const DEFAULT_GITHUB_APP_CLIENT_ID = "";
 
+export const OBSIDIAN_HOMEPAGE_URL = "https://obsidian.md";
+export const GITHUB_OAUTH_APP_NEW_URL = "https://github.com/settings/applications/new";
 export const GITHUB_SIGNUP_URL = "https://github.com/signup";
 export const GITHUB_NEW_PRIVATE_REPO_URL =
   "https://github.com/new?visibility=private&name=my-obsidian-vault";
 export const FINE_GRAINED_PAT_URL = "https://github.com/settings/personal-access-tokens/new";
+
+let cacheBustSeq = 0;
+
+/**
+ * Appends a monotonic cache-buster query param to mutable GET endpoints so Electron & Android/iOS
+ * WebViews never serve GitHub's 60-second cached response (Cache-Control: private, max-age=60).
+ * Immutable 40-char SHA-1 endpoints (/git/blobs, /git/commits, /git/trees) keep clean URLs.
+ */
+export function withFreshGetUrl(url: string): string {
+  if (/\/git\/(?:blobs|commits|trees)\/[0-9a-f]{40}(?:\?|$)/i.test(url)) {
+    return url;
+  }
+  const sep = url.includes("?") ? "&" : "?";
+  cacheBustSeq = (cacheBustSeq + 1) % 1_000_000;
+  return `${url}${sep}_t=${Date.now()}_${cacheBustSeq}`;
+}
 
 export function generateSuggestedAppSlug(): string {
   const rand = Math.random().toString(36).replace(/[^a-z0-9]/g, "").slice(0, 5) || "sync1";
@@ -347,7 +365,9 @@ export async function listGitHubRepos(
   const headers = {
     Accept: "application/vnd.github+json",
     Authorization: `Bearer ${cleanPat}`,
-    "X-GitHub-Api-Version": "2022-11-28"
+    "X-GitHub-Api-Version": "2022-11-28",
+    "Cache-Control": "no-cache",
+    Pragma: "no-cache"
   };
 
   const toSummary = (r: any): UserRepoSummary => ({
@@ -360,7 +380,7 @@ export async function listGitHubRepos(
     let instRes: HttpResponseResult;
     try {
       instRes = await transport({
-        url: "https://api.github.com/user/installations?per_page=100",
+        url: withFreshGetUrl("https://api.github.com/user/installations?per_page=100"),
         method: "GET",
         headers
       });
@@ -380,7 +400,9 @@ export async function listGitHubRepos(
         }
         if (!inst?.id) continue;
         const repoRes = await transport({
-          url: `https://api.github.com/user/installations/${inst.id}/repositories?per_page=100`,
+          url: withFreshGetUrl(
+            `https://api.github.com/user/installations/${inst.id}/repositories?per_page=100`
+          ),
           method: "GET",
           headers
         });
@@ -399,7 +421,9 @@ export async function listGitHubRepos(
   let res: HttpResponseResult;
   try {
     res = await transport({
-      url: "https://api.github.com/user/repos?per_page=100&sort=updated&affiliation=owner,collaborator",
+      url: withFreshGetUrl(
+        "https://api.github.com/user/repos?per_page=100&sort=updated&affiliation=owner,collaborator"
+      ),
       method: "GET",
       headers
     });
@@ -512,17 +536,25 @@ export class GitHubRelayClient {
     let rateRetries = 0;
 
     while (true) {
+      const targetUrl = method === "GET" ? withFreshGetUrl(url) : url;
+      const reqHeaders: Record<string, string> = {
+        Accept: "application/vnd.github+json",
+        Authorization: `Bearer ${this.pat}`,
+        "X-GitHub-Api-Version": "2022-11-28"
+      };
+      if (method === "GET") {
+        reqHeaders["Cache-Control"] = "no-cache";
+        reqHeaders["Pragma"] = "no-cache";
+      } else {
+        reqHeaders["Content-Type"] = "application/json";
+      }
+
       let res: HttpResponseResult;
       try {
         res = await this.transport({
-          url,
+          url: targetUrl,
           method,
-          headers: {
-            Accept: "application/vnd.github+json",
-            Authorization: `Bearer ${this.pat}`,
-            "X-GitHub-Api-Version": "2022-11-28",
-            "Content-Type": "application/json"
-          },
+          headers: reqHeaders,
           body: bodyObj !== undefined ? JSON.stringify(bodyObj) : undefined
         });
       } catch {
@@ -628,17 +660,8 @@ export class GitHubRelayClient {
       this.branch = repoInfo.default_branch.trim();
     }
 
-    if (repoInfo.size !== undefined && Number(repoInfo.size) === 0) {
-      return {
-        isEmptyRepo: true,
-        isPrivate,
-        resolvedBranch: this.branch,
-        headCommitSha: null,
-        baseTreeSha: null,
-        files: new Map()
-      };
-    }
-
+    // Never trust repoInfo.size === 0 (GitHub measures size in KB asynchronously, so small repos report 0 KB!).
+    // Truly empty 0-commit repositories are authoritatively detected via HTTP 409 / 404 on /git/ref/heads/<branch> below.
     const encodedBranch = this.branch.split("/").map(encodeURIComponent).join("/");
     const refRes = await this.request("GET", `${this.repoBase}/git/ref/heads/${encodedBranch}`);
 

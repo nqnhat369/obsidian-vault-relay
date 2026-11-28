@@ -4,7 +4,9 @@ import {
   type DeviceFlowStart,
   FINE_GRAINED_PAT_URL,
   GITHUB_NEW_PRIVATE_REPO_URL,
+  GITHUB_OAUTH_APP_NEW_URL,
   GITHUB_SIGNUP_URL,
+  OBSIDIAN_HOMEPAGE_URL,
   type UserRepoSummary,
   VaultRelayError,
   buildGitHubAppInstallUrl,
@@ -351,39 +353,82 @@ export class SyncPulseModal extends Modal {
         const box = root.createDiv({ cls: "vr-stage-box" });
         box.createDiv({
           cls: "vr-status-row",
-          text: "One-time Personal App setup (15s)"
+          text: "One-time Personal Client ID setup (30s)"
         });
         box.createDiv({
           cls: "vr-qr-caption",
-          text: "Click step 1 (pre-filled on your own GitHub account: tick 'Enable Device Flow' → Create GitHub App), then paste your Iv... Client ID:"
+          text: "Create a personal OAuth App (1A) or Single-Repo GitHub App (1B) on your own GitHub account, then paste its Client ID:"
         });
-        const openPreBtn = box.createEl("button", {
-          cls: "vr-btn",
-          text: "1. Open Pre-filled GitHub App Form ↗"
+
+        const formBtns = box.createDiv({ cls: "vr-inline-create" });
+        const oauthBtn = formBtns.createEl("button", {
+          cls: "vr-btn vr-btn-sm vr-btn-accent",
+          text: "1A. OAuth App Form ↗"
+        });
+        oauthBtn.addEventListener("click", () => {
+          window.open(GITHUB_OAUTH_APP_NEW_URL, "_blank");
+        });
+
+        const openPreBtn = formBtns.createEl("button", {
+          cls: "vr-btn vr-btn-sm",
+          text: "1B. Pre-filled GitHub App ↗"
         });
         openPreBtn.addEventListener("click", () => {
           window.open(buildPrefilledGitHubAppUrl(this.tempAppSlug), "_blank");
         });
 
-        const idInput = box.createEl("input", {
-          cls: "vr-pair-input",
-          attr: { type: "text", placeholder: "2. Paste Client ID (Iv23li...)" }
+        const copyHomeBtn = formBtns.createEl("button", {
+          cls: "vr-btn vr-btn-sm",
+          text: "Copy https://obsidian.md"
         });
-        idInput.value = this.tempClientId;
-        idInput.addEventListener("input", () => {
-          this.tempClientId = idInput.value;
+        copyHomeBtn.addEventListener("click", async () => {
+          try {
+            await navigator.clipboard.writeText(OBSIDIAN_HOMEPAGE_URL);
+            new Notice(`Copied ${OBSIDIAN_HOMEPAGE_URL}`);
+          } catch {
+            new Notice(OBSIDIAN_HOMEPAGE_URL);
+          }
         });
 
+        const guide = box.createEl("details", { cls: "vr-details" });
+        guide.createEl("summary", {
+          text: "What to fill in on GitHub (Name, URL, Checkboxes)"
+        });
+        const steps = guide.createEl("ol", { cls: "vr-guide-list" });
+        const addStep = (b: string, t: string) => {
+          const li = steps.createEl("li");
+          li.createEl("strong", { text: b });
+          li.createSpan({ text: ` ${t}` });
+        };
+        addStep("Application name:", "Any name you want (e.g. My Vault Relay).");
+        addStep("Homepage URL & Redirect URI:", "https://obsidian.md (leave Wildcard UNCHECKED ☐).");
+        addStep("☑ Enable Device Flow:", "CHECK THIS BOX (leave 'Expire tokens' UNCHECKED ☐).");
+        addStep("Register & Copy:", "Click Register → copy ONLY Client ID (Ov23li... or Iv23li...).");
+
+        const idInput = box.createEl("input", {
+          cls: "vr-pair-input",
+          attr: {
+            type: "text",
+            placeholder: "2. Paste Client ID (Ov23li... or Iv23li...)"
+          }
+        });
+        idInput.value = this.tempClientId;
         const slugInput = box.createEl("input", {
           cls: "vr-pair-input",
           attr: {
             type: "text",
-            placeholder: "App slug (or paste GitHub App URL if renamed)"
+            placeholder: "GitHub App slug (only for Iv... apps; ignored for Ov...)"
           }
         });
         slugInput.value = this.tempAppSlug;
+        slugInput.style.display = this.tempClientId.trim().startsWith("Ov") ? "none" : "";
         slugInput.addEventListener("input", () => {
           this.tempAppSlug = slugInput.value;
+        });
+
+        idInput.addEventListener("input", () => {
+          this.tempClientId = idInput.value;
+          slugInput.style.display = this.tempClientId.trim().startsWith("Ov") ? "none" : "";
         });
 
         const footer = root.createDiv({ cls: "vr-footer" });
@@ -393,7 +438,7 @@ export class SyncPulseModal extends Modal {
         });
         saveAndLoginBtn.addEventListener("click", () => {
           if (!this.tempClientId.trim()) {
-            new Notice("Paste your Iv... Client ID first.");
+            new Notice("Paste your Ov23li... or Iv23li... Client ID first.");
             return;
           }
           const cleanSlug = parseAppSlugInput(this.tempAppSlug);
@@ -504,6 +549,9 @@ export class SyncPulseModal extends Modal {
     // ONBOARDING STEP B: Signed In -> Pick Private Repository Right Here
     // ═══════════════════════════════════════════════════════════════════════
     if (!configured) {
+      const usesGitHubApp =
+        device.pat.startsWith("ghu_") || device.oauthClientId.trim().startsWith("Iv");
+
       const box = root.createDiv({ cls: "vr-stage-box" });
       box.createDiv({
         cls: "vr-status-row",
@@ -533,12 +581,14 @@ export class SyncPulseModal extends Modal {
       } else if (this.reposLoadedOnce) {
         box.createDiv({
           cls: "vr-qr-caption",
-          text: "Grant your GitHub App access to 1 private vault repository on GitHub (auto-detects when you return here):"
+          text: usesGitHubApp
+            ? "Grant your GitHub App access to 1 private vault repository on GitHub (auto-detects when you return here):"
+            : "Create an empty Private repository on GitHub, then click Reload Repositories:"
         });
       }
 
       const actions = root.createDiv({ cls: "vr-footer" });
-      if (device.authMethod === "oauth-device") {
+      if (usesGitHubApp) {
         const grantBtn = actions.createEl("button", {
           cls: "vr-btn vr-btn-accent vr-btn-main",
           text: "Choose Repo on GitHub ↗"

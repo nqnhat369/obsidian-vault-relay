@@ -4,7 +4,9 @@ import {
   type DeviceFlowStart,
   FINE_GRAINED_PAT_URL,
   GITHUB_NEW_PRIVATE_REPO_URL,
+  GITHUB_OAUTH_APP_NEW_URL,
   GITHUB_SIGNUP_URL,
+  OBSIDIAN_HOMEPAGE_URL,
   type RepoAccessReport,
   type UserRepoSummary,
   buildGitHubAppInstallUrl,
@@ -46,15 +48,97 @@ export class VaultRelaySettingTab extends PluginSettingTab {
     }
   }
 
+  private renderClientIdStepGuide(parent: HTMLElement, openByDefault: boolean): void {
+    const guide = parent.createEl("details", { cls: "vr-details" });
+    if (openByDefault) {
+      guide.setAttribute("open", "");
+    }
+    guide.createEl("summary", {
+      text: "Step-by-step Guide: How to create your GitHub OAuth / App Client ID (30s)"
+    });
+
+    const quickBtns = guide.createDiv({ cls: "vr-inline-create" });
+
+    const oauthFormBtn = quickBtns.createEl("button", {
+      cls: "vr-btn vr-btn-sm vr-btn-accent",
+      text: "1A. Open OAuth App Form ↗"
+    });
+    oauthFormBtn.addEventListener("click", () => {
+      window.open(GITHUB_OAUTH_APP_NEW_URL, "_blank");
+    });
+
+    const ghAppBtn = quickBtns.createEl("button", {
+      cls: "vr-btn vr-btn-sm",
+      text: "1B. Or Single-Repo GitHub App ↗"
+    });
+    ghAppBtn.addEventListener("click", () => {
+      if (!this.plugin.deviceConfig.githubAppSlug) {
+        this.plugin.deviceConfig.githubAppSlug = generateSuggestedAppSlug();
+        this.plugin.saveDeviceConfig();
+      }
+      window.open(buildPrefilledGitHubAppUrl(this.plugin.deviceConfig.githubAppSlug), "_blank");
+    });
+
+    const copyUrlBtn = quickBtns.createEl("button", {
+      cls: "vr-btn vr-btn-sm",
+      text: "Copy https://obsidian.md"
+    });
+    copyUrlBtn.addEventListener("click", async () => {
+      try {
+        await navigator.clipboard.writeText(OBSIDIAN_HOMEPAGE_URL);
+        new Notice(`Copied ${OBSIDIAN_HOMEPAGE_URL}`);
+      } catch {
+        new Notice(OBSIDIAN_HOMEPAGE_URL);
+      }
+    });
+
+    const steps = guide.createEl("ol", { cls: "vr-guide-list" });
+
+    const addStep = (boldLead: string, detail: string) => {
+      const li = steps.createEl("li");
+      li.createEl("strong", { text: boldLead });
+      li.createSpan({ text: ` ${detail}` });
+    };
+
+    addStep(
+      "Application name:",
+      "Type any name you like (for example: My Vault Relay). It is only displayed to you."
+    );
+    addStep(
+      "Homepage URL:",
+      "Paste https://obsidian.md (click 'Copy https://obsidian.md' above)."
+    );
+    addStep("Application description:", "Optional — leave blank.");
+    addStep(
+      "Redirect URI / Callback URL:",
+      "Paste https://obsidian.md and leave 'Allow wildcard matching' UNCHECKED (☐)."
+    );
+    addStep(
+      "☑ Enable Device Flow:",
+      "CHECK THIS BOX — required so Obsidian can sign in with an 8-character browser code."
+    );
+    addStep(
+      "☐ Expire user access tokens:",
+      "Leave UNCHECKED (recommended — though even if left checked, Vault Relay refreshes tokens automatically)."
+    );
+    addStep(
+      "Register & Paste Client ID:",
+      "Click green 'Register application' (or 'Create GitHub App'), copy ONLY the Client ID (Ov23li... or Iv23li... — never create a Client Secret), paste it into the Client ID box, and click 'Sign in with GitHub'."
+    );
+  }
+
   display(): void {
     const { containerEl } = this;
     containerEl.empty();
 
     const root = containerEl.createDiv({ cls: "vr-settings" });
     const hasToken = this.plugin.hasToken();
+    const usesGitHubApp =
+      this.plugin.deviceConfig.pat.startsWith("ghu_") ||
+      this.plugin.deviceConfig.oauthClientId.trim().startsWith("Iv");
 
     // ═══════════════════════════════════════════════════════════════════════
-    // CARD 1: Pure 1-Click GitHub Sign-In (No 2-Tab Confusion)
+    // CARD 1: Guided 1-Click GitHub Sign-In (OAuth App Ov... or GitHub App Iv...)
     // ═══════════════════════════════════════════════════════════════════════
     const authCard = root.createDiv({ cls: "vr-card" });
     const authHead = authCard.createDiv({ cls: "vr-card-head" });
@@ -62,7 +146,7 @@ export class VaultRelaySettingTab extends PluginSettingTab {
     const keyIcon = authTitle.createSpan({ attr: { "aria-hidden": "true" } });
     setIcon(keyIcon, "key-round");
     authTitle.createSpan({ text: "1. GitHub Sign-In" });
-    authHead.createSpan({ cls: "vr-tag", text: "Single-repo scoped" });
+    authHead.createSpan({ cls: "vr-tag", text: "Self-owned OAuth / App" });
 
     if (hasToken) {
       const accountName = this.plugin.deviceConfig.githubUserLogin
@@ -121,12 +205,22 @@ export class VaultRelaySettingTab extends PluginSettingTab {
       });
     } else {
       const loginSetting = new Setting(authCard)
-        .setName("Connect your GitHub account")
+        .setName("Client ID & Sign-In")
         .setDesc(
-          this.plugin.hasEffectiveClientId()
-            ? "Copies an 8-character code and opens GitHub in your browser — no API keys or commands"
-            : "Click Sign in with GitHub for 15s guided setup (or Pair QR if already set up on another device)"
+          "Paste your personal OAuth App (Ov23li...) or GitHub App (Iv23li...) Client ID below, then click Sign in with GitHub"
         );
+
+      loginSetting.addText((text) => {
+        text.inputEl.autocomplete = "off";
+        text.inputEl.spellcheck = false;
+        text
+          .setPlaceholder("Ov23li... or Iv23li...")
+          .setValue(this.plugin.deviceConfig.oauthClientId)
+          .onChange((val) => {
+            this.plugin.deviceConfig.oauthClientId = val.trim();
+            this.plugin.saveDeviceConfig();
+          });
+      });
 
       loginSetting.addButton((btn) =>
         btn.setButtonText("Pair QR").onClick(() => {
@@ -141,7 +235,7 @@ export class VaultRelaySettingTab extends PluginSettingTab {
           .setDisabled(this.deviceFlowStarting)
           .onClick(async () => {
             if (!this.plugin.hasEffectiveClientId()) {
-              this.plugin.openSyncPulseModal(false);
+              new Notice("Follow the 30s guide below to paste your Ov23li... or Iv23li... Client ID first.");
               return;
             }
             this.deviceFlowStarting = true;
@@ -165,6 +259,8 @@ export class VaultRelaySettingTab extends PluginSettingTab {
             }
           })
       );
+
+      this.renderClientIdStepGuide(authCard, !this.plugin.hasEffectiveClientId());
 
       new Setting(authCard)
         .setName("First time using GitHub?")
@@ -258,7 +354,11 @@ export class VaultRelaySettingTab extends PluginSettingTab {
                 const only = this.loadedRepos[0];
                 await this.plugin.selectRepository(only.fullName, only.defaultBranch, only.isPrivate);
               } else if (this.loadedRepos.length === 0) {
-                new Notice("No repo granted yet — click 'Grant Repo on GitHub ↗'.");
+                new Notice(
+                  usesGitHubApp
+                    ? "No repo granted yet — click 'Grant Repo on GitHub ↗'."
+                    : "No repositories found yet — click '+ Empty Private Repo ↗' to create one."
+                );
               }
             } catch (err) {
               new Notice(err instanceof Error ? err.message : String(err));
@@ -269,14 +369,16 @@ export class VaultRelaySettingTab extends PluginSettingTab {
           })
       );
 
-      repoSetting.addButton((btn) =>
-        btn.setButtonText("Grant Repo on GitHub ↗").onClick(() => {
-          window.open(
-            buildGitHubAppInstallUrl(this.plugin.deviceConfig.githubAppSlug),
-            "_blank"
-          );
-        })
-      );
+      if (usesGitHubApp) {
+        repoSetting.addButton((btn) =>
+          btn.setButtonText("Grant Repo on GitHub ↗").onClick(() => {
+            window.open(
+              buildGitHubAppInstallUrl(this.plugin.deviceConfig.githubAppSlug),
+              "_blank"
+            );
+          })
+        );
+      }
     }
 
     new Setting(repoCard)
@@ -381,17 +483,21 @@ export class VaultRelaySettingTab extends PluginSettingTab {
     }
 
     // ═══════════════════════════════════════════════════════════════════════
-    // ACCORDION: Advanced (GitHub App ID, Manual Token Alternative, Branch, Safety)
+    // ACCORDION: Advanced (Client ID Reference Guide, Manual PAT, Branch, Safety)
     // ═══════════════════════════════════════════════════════════════════════
     const adv = root.createEl("details", { cls: "vr-details" });
     adv.createEl("summary", { text: "Advanced" });
 
+    if (hasToken) {
+      this.renderClientIdStepGuide(adv, false);
+    }
+
     new Setting(adv)
-      .setName("GitHub App Client ID")
-      .setDesc("Self-owned on your GitHub account (pre-filled with Contents: Read & Write — just tick 'Enable Device Flow')")
+      .setName("OAuth / GitHub App Client ID")
+      .setDesc("Accepts either an OAuth App Client ID (Ov23li...) or GitHub App Client ID (Iv23li...)")
       .addText((text) =>
         text
-          .setPlaceholder("Iv23li...")
+          .setPlaceholder("Ov23li... or Iv23li...")
           .setValue(this.plugin.deviceConfig.oauthClientId)
           .onChange((val) => {
             this.plugin.deviceConfig.oauthClientId = val.trim();
@@ -399,7 +505,12 @@ export class VaultRelaySettingTab extends PluginSettingTab {
           })
       )
       .addButton((btn) =>
-        btn.setButtonText("Create Pre-filled App ↗").onClick(() => {
+        btn.setButtonText("New OAuth App ↗").onClick(() => {
+          window.open(GITHUB_OAUTH_APP_NEW_URL, "_blank");
+        })
+      )
+      .addButton((btn) =>
+        btn.setButtonText("Pre-filled GitHub App ↗").onClick(() => {
           if (!this.plugin.deviceConfig.githubAppSlug) {
             this.plugin.deviceConfig.githubAppSlug = generateSuggestedAppSlug();
             this.plugin.saveDeviceConfig();
@@ -410,8 +521,8 @@ export class VaultRelaySettingTab extends PluginSettingTab {
       );
 
     new Setting(adv)
-      .setName("GitHub App slug")
-      .setDesc("Your app's slug or URL (auto-detected after installing on a repository)")
+      .setName("GitHub App slug (Iv... apps only)")
+      .setDesc("Only used for Iv... GitHub Apps — ignored when using a standard Ov... OAuth App")
       .addText((text) =>
         text
           .setPlaceholder("vault-relay-xxxxx")

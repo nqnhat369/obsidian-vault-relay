@@ -109,6 +109,7 @@ class FakeGitHubServer {
   returnGitHubAppToken = false;
   rejectExpiredToken = "";
   secondaryRateLimitNextUploads = 0;
+  forceZeroRepoSize = false;
 
   uploadBlobCalls = 0;
   downloadBlobCalls = 0;
@@ -257,7 +258,7 @@ class FakeGitHubServer {
         full_name: "alann/vault",
         private: this.isPrivate,
         default_branch: this.defaultBranch,
-        size: this.isEmpty ? 0 : 42,
+        size: this.forceZeroRepoSize || this.isEmpty ? 0 : 42,
         permissions: { push: true, pull: true }
       });
     }
@@ -807,5 +808,104 @@ describe("Vault Relay v3.0 — Auto-Branch, Public Repo Gate & Active-Node Sync"
       server.getRemoteText("FreshNote.md"),
       "Uploaded after 401 refresh + secondary rate limit retry"
     );
+  });
+
+  it("pulls new cloud files even when GitHub lags with repo.size === 0 AND busts 60s GET HTTP caches", async () => {
+    const server = new FakeGitHubServer();
+    // Simulate GitHub returning size: 0 KB on a tiny newly-created repo!
+    server.forceZeroRepoSize = true;
+    await server.putRemoteText("Untitled.md", "4b!");
+
+    // Wrap server.transport in an aggressive 60s HTTP cache that returns stale GET responses
+    // if URLs are not cache-busted OR lack Cache-Control: no-cache!
+    const aggressiveGetCache = new Map<string, HttpResponseResult>();
+    const cachedTransport = async (req: HttpRequestOptions): Promise<HttpResponseResult> => {
+      if (req.method === "GET") {
+        assert.equal(req.headers["Cache-Control"], "no-cache");
+        assert.equal(req.headers.Pragma, "no-cache");
+        if (aggressiveGetCache.has(req.url)) {
+          return aggressiveGetCache.get(req.url)!;
+        }
+        const fresh = await server.transport(req);
+        aggressiveGetCache.set(req.url, fresh);
+        return fresh;
+      }
+      return server.transport(req);
+    };
+
+    const laptopVault = new MemoryVault();
+    const data = createFreshData();
+    const client = new GitHubRelayClient({
+      owner: "alann",
+      repo: "vault",
+      branch: "main",
+      pat: "gho_oauth_token",
+      transport: cachedTransport
+    });
+
+    // Sync #1: Pulls Untitled.md despite repo.size === 0!
+    const snap1 = await runThreeStepSync({
+      data,
+      device: createDefaultDeviceConfig(false),
+      vault: laptopVault,
+      client,
+      saveData: async () => {}
+    });
+    assert.equal(snap1.pulledCount, 1);
+    assert.equal(laptopVault.getText("Untitled.md"), "4b!");
+
+    // Immediately create a brand-new file on GitHub web UI (< 1s later, while 60s cache is hot & size === 0!)
+    await server.putRemoteText("AddedOnGitHubWeb.md", "Pulled instantly with zero cache lag!");
+
+    const snap2 = await runThreeStepSync({
+      data,
+      device: createDefaultDeviceConfig(false),
+      vault: laptopVault,
+      client,
+      saveData: async () => {}
+    });
+    assert.equal(snap2.pulledCount, 1);
+    assert.equal(laptopVault.getText("AddedOnGitHubWeb.md"), "Pulled instantly with zero cache lag!");
+    assert.equal(laptopVault.trashed.length, 0);
+  });
+
+  it("supports standard Ov23li... OAuth Apps and never trashes local files when remote repo is genuinely empty", async () => {
+    const server = new FakeGitHubServer();
+    server.isEmpty = true;
+
+    // Standard Ov23li... OAuth App requests 'repo' scope and lists /user/repos cleanly
+    const flow = await startGitHubDeviceFlow("Ov23li_standard_oauth", server.transport);
+    assert.deepEqual(server.lastDeviceCodeBody, {
+      client_id: "Ov23li_standard_oauth",
+      scope: "repo"
+    });
+    assert.ok(flow.deviceCode);
+
+    const vault = new MemoryVault();
+    vault.putText("ExistingLocal.md", "Never trash me on an empty remote repo!");
+    const data = createFreshData();
+    // Even if local had a stale lastSyncedSha matching ExistingLocal.md, an empty remote repo re-pushes instead of trashing!
+    data.lastSyncedSha["ExistingLocal.md"] = await gitBlobSha1(
+      utf8ToBytes("Never trash me on an empty remote repo!")
+    );
+
+    const client = new GitHubRelayClient({
+      owner: "alann",
+      repo: "vault",
+      branch: "main",
+      pat: "gho_oauth_token",
+      transport: server.transport
+    });
+
+    const snap = await runThreeStepSync({
+      data,
+      device: createDefaultDeviceConfig(false),
+      vault,
+      client,
+      saveData: async () => {}
+    });
+    assert.equal(vault.trashed.length, 0);
+    assert.equal(snap.pushedCount, 1);
+    assert.equal(server.getRemoteText("ExistingLocal.md"), "Never trash me on an empty remote repo!");
   });
 });

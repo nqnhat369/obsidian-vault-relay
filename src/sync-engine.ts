@@ -270,7 +270,11 @@ export async function runThreeStepSync(ctx: SyncRunContext): Promise<SyncSnapsho
           } else if (L && R && R !== B) {
             toPull.push({ path, remoteSha: R });
           } else if (L && !R) {
-            toTrashLocal.push(path);
+            if (remoteSnap.isEmptyRepo) {
+              toPush.push({ path, localSha: L, isNew: true });
+            } else {
+              toTrashLocal.push(path);
+            }
           }
           continue;
         }
