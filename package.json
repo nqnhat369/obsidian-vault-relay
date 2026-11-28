@@ -1,6 +1,6 @@
 {
   "name": "vault-relay",
-  "version": "3.3.0",
+  "version": "3.3.1",
   "description": "Zero-.git Obsidian to private GitHub sync plugin with self-owned GitHub App Device Flow, public-repo safety gate, and QR pairing.",
   "private": true,
   "type": "module",

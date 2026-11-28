@@ -20,13 +20,15 @@ jobs:
       - run: npm ci
       - run: npm test
       - run: npm run build
-      - name: Package flat mobile-safe vault-relay.zip and create GitHub Release
+      - name: Package vault-relay folder zip and create GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
         run: |
-          zip -j "vault-relay.zip" main.js manifest.json styles.css versions.json README.md LICENSE DISCLAIMER.md
+          mkdir -p vault-relay
+          cp main.js manifest.json styles.css versions.json README.md LICENSE DISCLAIMER.md vault-relay/
+          zip -r "vault-relay-$TAG.zip" vault-relay
           gh release create "$TAG" \
-            main.js manifest.json styles.css "vault-relay.zip" \
+            main.js manifest.json styles.css "vault-relay-$TAG.zip" \
             --title "Vault Relay $TAG" \
             --generate-notes

@@ -9,12 +9,12 @@ Zero-`.git`, zero-dependency Obsidian ↔ Private GitHub sync plugin built for *
 
 ---
 
-## Key Capabilities (v3.3.0)
+## Key Capabilities (v3.3.1)
 
 - **20-Second Low-Touch Onboarding:**
   - **Quick Token (Default — 1 Browser Tab):** Click **1A. Pre-filled 1-Click Token ↗** (or **1B. Single-Repo Token ↗** with `Contents: Read and write`), paste your token, and pick your Private Vault from the auto-loaded dropdown.
   - **Optional Self-Owned OAuth / GitHub App (8-Char Code):** Built-in step-by-step guide inside Settings (`Application name`, `https://obsidian.md`, `☑ Enable Device Flow`), with automatic client-side `ghr_` token refresh.
-- **High-Contrast Native Dark & Light UI:** Dedicated `.theme-dark` surface hierarchy, accessible lavender text accents (`>= 4.5:1` WCAG AA contrast), labeled inputs, and >= 48px mobile touch targets.
+- **100% Native Obsidian Dark & Light UI:** Uses Obsidian's native `body` theme tokens and `.setHeading()` setting groups — calm dark surfaces on PC & AMOLED Mobile with zero bright card wrappers or custom CSS conflicts.
 - **Instant Bidirectional Pull & Push (Zero Cache Lag):** Authoritative branch-ref detection (`HTTP 409/404`) + `no-cache` cache-busting so notes created on GitHub or another device pull down immediately on Desktop and Android/iOS.
 - **One-Time First-Sync Safety Check:** When connecting a populated 2nd device to an existing cloud repository with differing notes, Vault Relay pauses once to let you choose **Use Cloud Version** (moving local drafts safely to Obsidian Trash) vs **Push This Device**.
 - **Public Repository Safety Lock:** Automatically blocks syncing if the target repository is **Public**, preventing accidental publication of private notes.
@@ -38,15 +38,13 @@ Zero-`.git`, zero-dependency Obsidian ↔ Private GitHub sync plugin built for *
    ```
 3. Leave **"Enable after installing the plugin"** checked → tap **Add Plugin** → done! *(BRAT creates `.obsidian/plugins/vault-relay/` automatically and keeps updates 1-click easy.)*
 
-### Option 2 — Manual `.zip` Install (`vault-relay.zip` — Flat Archive, No Nested Subfolder!)
+### Option 2 — Manual `.zip` Install (`vault-relay-3.3.1.zip`)
 
-1. Download **`vault-relay.zip`** from the [Latest GitHub Release](https://github.com/alann5245-crypto/obsidian-vault-relay/releases).
-2. Locate your Vault's plugins directory:
-   - **On Android / iOS:** Open your file manager, turn on **"Show hidden files"** so `.obsidian` is visible, open `.obsidian`, and open the **`plugins`** folder *(if it does not exist yet, create a new folder named exactly **`plugins`** — lowercase, ending with **`s`**)*.
-   - **On Windows / macOS / Linux:** Open `<Your Vault>/.obsidian/plugins/` *(enable hidden files: `Ctrl+H` on Linux, `Cmd+Shift+.` on macOS, or *View → Hidden items* on Windows; create `plugins` if missing)*.
-3. Extract **`vault-relay.zip`** into `.obsidian/plugins/vault-relay/`:
-   - `vault-relay.zip` stores files **flat at the zip root** (no extra wrapper folder inside the zip), so tapping *"Extract to `vault-relay/`"* on Android/iOS/Windows creates the exact 1-level folder automatically.
-   - **Verify final folder layout (no folder-inside-folder!):**
+1. Download **`vault-relay-3.3.1.zip`** from the [Latest GitHub Release](https://github.com/alann5245-crypto/obsidian-vault-relay/releases).
+2. Open your Vault's `.obsidian/plugins/` directory *(turn on **"Show hidden files"** so `.obsidian` is visible; if `plugins` does not exist yet, create a folder named **`plugins`** — lowercase, ending with **`s`**)*.
+3. Extract **`vault-relay-3.3.1.zip`** (contains a ready-to-drop **`vault-relay/`** folder inside):
+   - **On PC (Windows / macOS / Linux):** *"Extract Here"* inside `.obsidian/plugins/` creates `.obsidian/plugins/vault-relay/` directly without spilling loose files.
+   - **On Android / iOS:** If your phone's unzipper creates an outer wrapper folder (`vault-relay-3.3.1/vault-relay/`), move the inner **`vault-relay`** folder directly into `.obsidian/plugins/` so the final path is:
      ```text
      <Your Vault>/
      └── .obsidian/

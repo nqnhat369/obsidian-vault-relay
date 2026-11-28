@@ -156,12 +156,13 @@ export class VaultRelaySettingTab extends PluginSettingTab {
   display(): void {
     const { containerEl } = this;
     containerEl.empty();
+    containerEl.addClass("vr-settings");
 
     if (this.authTab === null) {
       this.authTab = this.plugin.hasEffectiveClientId() ? "oauth" : "token";
     }
 
-    const root = containerEl.createDiv({ cls: "vr-settings" });
+    const root = containerEl;
     const hasToken = this.plugin.hasToken();
     const usesGitHubApp =
       this.plugin.deviceConfig.pat.startsWith("ghu_") ||
@@ -172,22 +173,16 @@ export class VaultRelaySettingTab extends PluginSettingTab {
     }
 
     // ═══════════════════════════════════════════════════════════════════════
-    // CARD 1: Low-Touch GitHub Connection (Quick Token vs OAuth App)
+    // SECTION 1: Low-Touch GitHub Connection (Quick Token vs OAuth App)
     // ═══════════════════════════════════════════════════════════════════════
-    const authCard = root.createDiv({ cls: "vr-card" });
-    const authHead = authCard.createDiv({ cls: "vr-card-head" });
-    const authTitle = authHead.createEl("h3", { cls: "vr-card-title" });
-    const keyIcon = authTitle.createSpan({ attr: { "aria-hidden": "true" } });
-    setIcon(keyIcon, "key-round");
-    authTitle.createSpan({ text: "1. GitHub Connection" });
-    authHead.createSpan({ cls: "vr-tag", text: "100% Self-owned" });
+    new Setting(root).setName("1. GitHub Connection").setHeading();
 
     if (hasToken) {
       const accountName = this.plugin.deviceConfig.githubUserLogin
         ? `Connected as @${this.plugin.deviceConfig.githubUserLogin}`
         : "Connected to GitHub";
 
-      const connectedSetting = new Setting(authCard)
+      const connectedSetting = new Setting(root)
         .setName(accountName)
         .setDesc("Stored privately on this device only (never written inside Vault)");
 
@@ -211,7 +206,7 @@ export class VaultRelaySettingTab extends PluginSettingTab {
         })
       );
     } else if (this.deviceFlow) {
-      const codeBox = authCard.createDiv({ cls: "vr-device-code-box" });
+      const codeBox = root.createDiv({ cls: "vr-device-code-box" });
       codeBox.createDiv({
         cls: "vr-qr-caption",
         text: "Code copied! Paste on GitHub and click Authorize:"
@@ -239,7 +234,7 @@ export class VaultRelaySettingTab extends PluginSettingTab {
         this.display();
       });
     } else {
-      const seg = authCard.createDiv({ cls: "vr-seg-bar" });
+      const seg = root.createDiv({ cls: "vr-seg-bar" });
       const quickTabBtn = seg.createEl("button", {
         cls: `vr-seg-btn${this.authTab === "token" ? " is-active" : ""}`,
         text: "Quick Token (Fastest — 20s)"
@@ -259,7 +254,7 @@ export class VaultRelaySettingTab extends PluginSettingTab {
       });
 
       if (this.authTab === "token") {
-        new Setting(authCard)
+        new Setting(root)
           .setName("Step 1: Generate a GitHub token")
           .setDesc(
             "1A opens GitHub pre-checked (just scroll down & click Generate token). Or use 1B to scope to 1 repo (set Contents = Read and write)."
@@ -278,9 +273,9 @@ export class VaultRelaySettingTab extends PluginSettingTab {
             })
           );
 
-        const pasteSetting = new Setting(authCard)
+        const pasteSetting = new Setting(root)
           .setName("Step 2: Paste token & Connect")
-          .setDesc("Automatically loads your private repositories in Card 2 below");
+          .setDesc("Automatically loads your private repositories in Section 2 below");
 
         pasteSetting.addText((text) => {
           text.inputEl.type = "password";
@@ -318,7 +313,7 @@ export class VaultRelaySettingTab extends PluginSettingTab {
             })
         );
       } else {
-        new Setting(authCard)
+        new Setting(root)
           .setName("Client ID")
           .setDesc("Paste your personal OAuth App (Ov23li...) or GitHub App (Iv23li...) Client ID")
           .addText((text) => {
@@ -364,10 +359,10 @@ export class VaultRelaySettingTab extends PluginSettingTab {
               })
           );
 
-        this.renderClientIdStepGuide(authCard, !this.plugin.hasEffectiveClientId());
+        this.renderClientIdStepGuide(root, !this.plugin.hasEffectiveClientId());
       }
 
-      new Setting(authCard)
+      new Setting(root)
         .setName("Second device or brand-new to GitHub?")
         .setDesc("Pair from your configured Laptop via QR, or create a free GitHub account & Private repo")
         .addButton((btn) =>
@@ -388,23 +383,18 @@ export class VaultRelaySettingTab extends PluginSettingTab {
     }
 
     // ═══════════════════════════════════════════════════════════════════════
-    // CARD 2: Private Vault Repository (Auto-loads Dropdown!)
+    // SECTION 2: Private Vault Repository (Auto-loads Dropdown!)
     // ═══════════════════════════════════════════════════════════════════════
-    const repoCard = root.createDiv({ cls: "vr-card" });
-    const repoHead = repoCard.createDiv({ cls: "vr-card-head" });
-    const repoTitle = repoHead.createEl("h3", { cls: "vr-card-title" });
-    const cloudIcon = repoTitle.createSpan({ attr: { "aria-hidden": "true" } });
-    setIcon(cloudIcon, "cloud");
-    repoTitle.createSpan({ text: "2. Private Vault Repository" });
-    repoHead.createSpan({
-      cls: "vr-tag",
-      text: this.plugin.dataState.customBranchLocked
-        ? `Branch: ${this.plugin.dataState.branch}`
-        : `Auto branch (${this.plugin.dataState.branch})`
-    });
+    const branchDesc = this.plugin.dataState.customBranchLocked
+      ? `Locked branch: ${this.plugin.dataState.branch}`
+      : `Auto branch (${this.plugin.dataState.branch})`;
+    new Setting(root)
+      .setName("2. Private Vault Repository")
+      .setDesc(branchDesc)
+      .setHeading();
 
     if (this.plugin.isPublicRepoBlocked()) {
-      const danger = repoCard.createDiv({ cls: "vr-danger-banner" });
+      const danger = root.createDiv({ cls: "vr-danger-banner" });
       const dTitle = danger.createDiv({ cls: "vr-danger-title" });
       const dIcon = dTitle.createSpan({ attr: { "aria-hidden": "true" } });
       setIcon(dIcon, "octagon-alert");
@@ -416,7 +406,7 @@ export class VaultRelaySettingTab extends PluginSettingTab {
     }
 
     if (this.loadedRepos.length > 0) {
-      new Setting(repoCard)
+      new Setting(root)
         .setName("Choose repository")
         .setDesc("Pick your Private Vault repository from the list")
         .addDropdown((drop) => {
@@ -436,7 +426,7 @@ export class VaultRelaySettingTab extends PluginSettingTab {
         });
     }
 
-    const repoSetting = new Setting(repoCard)
+    const repoSetting = new Setting(root)
       .setName("Repository")
       .setDesc("Format: owner/my-obsidian-vault");
 
@@ -492,7 +482,7 @@ export class VaultRelaySettingTab extends PluginSettingTab {
       }
     }
 
-    new Setting(repoCard)
+    new Setting(root)
       .setName("Connection check")
       .setDesc("Verifies Private status, Read & Write permission, and default branch")
       .addButton((btn) =>
@@ -535,24 +525,18 @@ export class VaultRelaySettingTab extends PluginSettingTab {
       );
 
     if (this.healthResult) {
-      repoCard.createDiv({
+      root.createDiv({
         cls: `vr-health ${this.healthResult.ok ? "is-ok" : "is-err"}`,
         text: this.healthResult.text
       });
     }
 
     // ═══════════════════════════════════════════════════════════════════════
-    // CARD 3: This Device
+    // SECTION 3: This Device
     // ═══════════════════════════════════════════════════════════════════════
-    const devCard = root.createDiv({ cls: "vr-card" });
-    const devHead = devCard.createDiv({ cls: "vr-card-head" });
-    const devTitle = devHead.createEl("h3", { cls: "vr-card-title" });
-    const devIcon = devTitle.createSpan({ attr: { "aria-hidden": "true" } });
-    setIcon(devIcon, "smartphone");
-    devTitle.createSpan({ text: "3. This Device" });
-    devHead.createSpan({ cls: "vr-tag", text: "Per-device" });
+    new Setting(root).setName("3. This Device").setHeading();
 
-    new Setting(devCard).setName("Device name").addText((text) =>
+    new Setting(root).setName("Device name").addText((text) =>
       text
         .setPlaceholder("Mobile / Laptop")
         .setValue(this.plugin.deviceConfig.deviceLabel)
@@ -562,7 +546,7 @@ export class VaultRelaySettingTab extends PluginSettingTab {
         })
     );
 
-    new Setting(devCard)
+    new Setting(root)
       .setName("Sync mode")
       .addDropdown((drop) =>
         drop
@@ -578,14 +562,14 @@ export class VaultRelaySettingTab extends PluginSettingTab {
       );
 
     if (this.plugin.deviceConfig.triggerMode === "smart-auto") {
-      new Setting(devCard).setName("Sync on app open / focus").addToggle((tog) =>
+      new Setting(root).setName("Sync on app open / focus").addToggle((tog) =>
         tog.setValue(this.plugin.deviceConfig.autoPullOnOpen).onChange((val) => {
           this.plugin.deviceConfig.autoPullOnOpen = val;
           this.plugin.saveDeviceConfig();
         })
       );
 
-      new Setting(devCard)
+      new Setting(root)
         .setName("Idle save delay (seconds)")
         .addSlider((slider) =>
           slider
