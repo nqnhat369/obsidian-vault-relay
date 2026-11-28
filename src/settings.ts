@@ -24,27 +24,22 @@ export class VaultRelaySettingTab extends PluginSettingTab {
   display(): void {
     const { containerEl } = this;
     containerEl.empty();
+    containerEl.addClass("vr-settings");
 
-    const root = containerEl.createDiv({ cls: "vr-settings" });
+    const root = containerEl;
     const hasToken = this.plugin.hasToken();
     const persistence = this.plugin.deviceConfig.tokenPersistence;
 
     // ═══════════════════════════════════════════════════════════════════════
-    // CARD 1: Zero-Trust Private Target & Write-Only Token
+    // SECTION 1: Zero-Trust Private Target & Write-Only Token
     // ═══════════════════════════════════════════════════════════════════════
-    const secCard = root.createDiv({ cls: "vr-card" });
-    const secHead = secCard.createDiv({ cls: "vr-card-head" });
-    const secTitle = secHead.createEl("h3", { cls: "vr-card-title" });
-    const shieldIcon = secTitle.createSpan({ attr: { "aria-hidden": "true" } });
-    setIcon(shieldIcon, "shield-check");
-    secTitle.createSpan({ text: "1. Zero-Trust Private Vault" });
-    secHead.createSpan({
-      cls: "vr-tag",
-      text: "Pinned Single-Repo"
-    });
+    new Setting(root)
+      .setName("1. Zero-Trust Private Vault")
+      .setDesc("Pinned Single-Repo")
+      .setHeading();
 
     if (this.plugin.isPublicRepoBlocked()) {
-      const danger = secCard.createDiv({ cls: "vr-danger-banner" });
+      const danger = root.createDiv({ cls: "vr-danger-banner" });
       const dTitle = danger.createDiv({ cls: "vr-danger-title" });
       const dIcon = dTitle.createSpan({ attr: { "aria-hidden": "true" } });
       setIcon(dIcon, "octagon-alert");
@@ -55,7 +50,7 @@ export class VaultRelaySettingTab extends PluginSettingTab {
       });
     }
 
-    new Setting(secCard)
+    new Setting(root)
       .setName("Private repository")
       .setDesc(
         "Outbound requests are hard-pinned strictly to https://api.github.com/repos/<owner>/<repo>"
@@ -73,7 +68,7 @@ export class VaultRelaySettingTab extends PluginSettingTab {
           });
       });
 
-    new Setting(secCard)
+    new Setting(root)
       .setName("Token storage mode")
       .setDesc(
         "Device-local stays out of Vault files; Session RAM wipes immediately when Obsidian closes"
@@ -90,7 +85,7 @@ export class VaultRelaySettingTab extends PluginSettingTab {
       );
 
     if (hasToken && !this.replacingToken) {
-      const armedSetting = new Setting(secCard)
+      const armedSetting = new Setting(root)
         .setName("Single-Repo Token")
         .setDesc(
           persistence === "session-ram"
@@ -115,7 +110,7 @@ export class VaultRelaySettingTab extends PluginSettingTab {
       );
     } else {
       let patInputEl: HTMLInputElement | null = null;
-      const tokenSetting = new Setting(secCard)
+      const tokenSetting = new Setting(root)
         .setName("Single-Repo Token (Write-only)")
         .setDesc(
           "Fine-grained PAT scoped to ONLY this 1 Private repository (Contents: Read and write). Once armed, it can never be viewed again."
@@ -163,7 +158,7 @@ export class VaultRelaySettingTab extends PluginSettingTab {
       }
     }
 
-    new Setting(secCard)
+    new Setting(root)
       .setName("Verify Zero-Trust lock")
       .setDesc(
         `Confirms Private status, write scope, and auto-detects default branch (currently '${this.plugin.dataState.branch}')`
@@ -202,24 +197,18 @@ export class VaultRelaySettingTab extends PluginSettingTab {
       );
 
     if (this.healthResult) {
-      secCard.createDiv({
+      root.createDiv({
         cls: `vr-health ${this.healthResult.ok ? "is-ok" : "is-err"}`,
         text: this.healthResult.text
       });
     }
 
     // ═══════════════════════════════════════════════════════════════════════
-    // CARD 2: This Device
+    // SECTION 2: This Device
     // ═══════════════════════════════════════════════════════════════════════
-    const devCard = root.createDiv({ cls: "vr-card" });
-    const devHead = devCard.createDiv({ cls: "vr-card-head" });
-    const devTitle = devHead.createEl("h3", { cls: "vr-card-title" });
-    const devIcon = devTitle.createSpan({ attr: { "aria-hidden": "true" } });
-    setIcon(devIcon, "smartphone");
-    devTitle.createSpan({ text: "2. This Device" });
-    devHead.createSpan({ cls: "vr-tag", text: "Per-device" });
+    new Setting(root).setName("2. This Device").setHeading();
 
-    new Setting(devCard).setName("Device name").addText((text) =>
+    new Setting(root).setName("Device name").addText((text) =>
       text
         .setPlaceholder("Mobile / Laptop")
         .setValue(this.plugin.deviceConfig.deviceLabel)
@@ -229,7 +218,7 @@ export class VaultRelaySettingTab extends PluginSettingTab {
         })
     );
 
-    new Setting(devCard)
+    new Setting(root)
       .setName("Sync mode")
       .addDropdown((drop) =>
         drop
@@ -245,14 +234,14 @@ export class VaultRelaySettingTab extends PluginSettingTab {
       );
 
     if (this.plugin.deviceConfig.triggerMode === "smart-auto") {
-      new Setting(devCard).setName("Sync on app open / focus").addToggle((tog) =>
+      new Setting(root).setName("Sync on app open / focus").addToggle((tog) =>
         tog.setValue(this.plugin.deviceConfig.autoPullOnOpen).onChange((val) => {
           this.plugin.deviceConfig.autoPullOnOpen = val;
           this.plugin.saveDeviceConfig();
         })
       );
 
-      new Setting(devCard)
+      new Setting(root)
         .setName("Idle save delay (seconds)")
         .addSlider((slider) =>
           slider
