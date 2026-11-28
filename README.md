@@ -1,5 +1,7 @@
 # Vault Relay — Zero-Trust Edition (`3.3.1-zero-trust`)
 
+[**Download `vault-relay-zero-trust.zip`**](https://github.com/alann5245-crypto/obsidian-vault-relay/releases/tag/3.3.1-zero-trust) · [**Standard Edition (`main` — 20s Setup & QR Pairing)**](https://github.com/alann5245-crypto/obsidian-vault-relay) · [**Live Overview & Comparison**](https://alann5245-crypto.github.io/obsidian-vault-relay/)
+
 > **🔒 HARDENED PERSONAL EDITION (`zero-trust` branch):**
 > Stripped down to the smallest, strictest security boundary possible — with 100% native Obsidian Dark & Light UI (`body` theme tokens, zero custom card overrides). All OAuth/Device Flow endpoints, repo-listing APIs, `obsidian://` protocol handlers, QR token exports, external browser calls (`window.open`), and public-repository overrides have been **physically removed from source**.
 
@@ -25,7 +27,7 @@
 ## Manual Installation (Desktop & Mobile — `vault-relay-zero-trust.zip`)
 
 1. Enable **"Show hidden files"** in your file manager so `<Your Vault>/.obsidian` is visible, and open (or create) `.obsidian/plugins/` *(lowercase, ending with `s`)*.
-2. Extract **`vault-relay-zero-trust.zip`** (contains a ready-to-drop **`vault-relay/`** folder inside):
+2. Download and extract [**`vault-relay-zero-trust.zip`**](https://github.com/alann5245-crypto/obsidian-vault-relay/releases/tag/3.3.1-zero-trust) (contains a ready-to-drop **`vault-relay/`** folder inside):
    - **On PC:** *"Extract Here"* inside `.obsidian/plugins/` creates `.obsidian/plugins/vault-relay/` cleanly without spilling loose files.
    - **On Android / iOS:** If your phone's unzipper creates an outer folder (`vault-relay-zero-trust/vault-relay/`), move the inner **`vault-relay`** folder directly into `.obsidian/plugins/`.
 3. Restart Obsidian → **Settings → Community plugins** → enable **Vault Relay (Zero-Trust)**.
