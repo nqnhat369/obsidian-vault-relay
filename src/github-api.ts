@@ -114,6 +114,17 @@ export function assertPinnedRepoUrl(rawUrl: string, owner: string, repo: string)
   }
 }
 
+let cacheBustSeq = 0;
+
+export function withFreshGetUrl(url: string): string {
+  if (/\/git\/(?:blobs|commits|trees)\/[0-9a-f]{40}(?:\?|$)/i.test(url)) {
+    return url;
+  }
+  const sep = url.includes("?") ? "&" : "?";
+  cacheBustSeq = (cacheBustSeq + 1) % 1_000_000;
+  return `${url}${sep}_t=${Date.now()}_${cacheBustSeq}`;
+}
+
 export class GitHubRelayClient {
   readonly owner: string;
   readonly repo: string;
@@ -152,17 +163,27 @@ export class GitHubRelayClient {
 
     let rateRetries = 0;
     while (true) {
+      const targetUrl = method === "GET" ? withFreshGetUrl(url) : url;
+      assertPinnedRepoUrl(targetUrl, this.owner, this.repo);
+
+      const reqHeaders: Record<string, string> = {
+        Accept: "application/vnd.github+json",
+        Authorization: `Bearer ${this.pat}`,
+        "X-GitHub-Api-Version": "2022-11-28"
+      };
+      if (method === "GET") {
+        reqHeaders["Cache-Control"] = "no-cache";
+        reqHeaders["Pragma"] = "no-cache";
+      } else {
+        reqHeaders["Content-Type"] = "application/json";
+      }
+
       let res: HttpResponseResult;
       try {
         res = await this.transport({
-          url,
+          url: targetUrl,
           method,
-          headers: {
-            Accept: "application/vnd.github+json",
-            Authorization: `Bearer ${this.pat}`,
-            "X-GitHub-Api-Version": "2022-11-28",
-            "Content-Type": "application/json"
-          },
+          headers: reqHeaders,
           body: bodyObj !== undefined ? JSON.stringify(bodyObj) : undefined
         });
       } catch (err) {
@@ -284,17 +305,7 @@ export class GitHubRelayClient {
       this.branch = repoInfo.default_branch.trim();
     }
 
-    if (repoInfo.size !== undefined && Number(repoInfo.size) === 0) {
-      return {
-        isEmptyRepo: true,
-        isPrivate: true,
-        resolvedBranch: this.branch,
-        headCommitSha: null,
-        baseTreeSha: null,
-        files: new Map()
-      };
-    }
-
+    // Authoritative empty-repo detection via HTTP 409 / 404 on /git/ref/heads/<branch> (never repoInfo.size === 0 KB).
     const encodedBranch = this.branch.split("/").map(encodeURIComponent).join("/");
     const refRes = await this.request("GET", `${this.repoBase}/git/ref/heads/${encodedBranch}`);
 

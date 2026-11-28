@@ -91,6 +91,7 @@ class FakeGitHubServer {
   trees = new Map<string, Map<string, string>>();
   commits = new Map<string, { treeSha: string; message: string; parents: string[] }>();
   secondaryRateLimitNextUploads = 0;
+  forceZeroRepoSize = false;
 
   uploadBlobCalls = 0;
   downloadBlobCalls = 0;
@@ -159,7 +160,7 @@ class FakeGitHubServer {
         full_name: "alann/vault",
         private: this.isPrivate,
         default_branch: this.defaultBranch,
-        size: this.isEmpty ? 0 : 42,
+        size: this.forceZeroRepoSize || this.isEmpty ? 0 : 42,
         permissions: { push: true, pull: true }
       });
     }
@@ -490,5 +491,59 @@ describe("Vault Relay (Zero-Trust Edition) — Permanent Private Lock & Sync Eng
     });
     assert.equal(vault.getText("Welcome.md"), "Newer cloud paragraph");
     assert.equal(await countPendingLocalChanges(data, vault), 0);
+  });
+
+  it("pulls new cloud files even when GitHub reports repo.size === 0 AND busts 60s GET caches while obeying Firewall", async () => {
+    const server = new FakeGitHubServer();
+    server.forceZeroRepoSize = true;
+    await server.putRemoteText("Untitled.md", "tiny");
+
+    const aggressiveGetCache = new Map<string, HttpResponseResult>();
+    const cachedTransport = async (req: HttpRequestOptions): Promise<HttpResponseResult> => {
+      assertPinnedRepoUrl(req.url, "alann", "vault");
+      if (req.method === "GET") {
+        assert.equal(req.headers["Cache-Control"], "no-cache");
+        assert.equal(req.headers.Pragma, "no-cache");
+        if (aggressiveGetCache.has(req.url)) {
+          return aggressiveGetCache.get(req.url)!;
+        }
+        const fresh = await server.transport(req);
+        aggressiveGetCache.set(req.url, fresh);
+        return fresh;
+      }
+      return server.transport(req);
+    };
+
+    const vault = new MemoryVault();
+    const data = createFreshData();
+    const client = new GitHubRelayClient({
+      owner: "alann",
+      repo: "vault",
+      branch: "main",
+      pat: "github_pat_test",
+      transport: cachedTransport
+    });
+
+    const snap1 = await runThreeStepSync({
+      data,
+      device: createDefaultDeviceConfig(true),
+      vault,
+      client,
+      saveData: async () => {}
+    });
+    assert.equal(snap1.pulledCount, 1);
+    assert.equal(vault.getText("Untitled.md"), "tiny");
+
+    await server.putRemoteText("WebCreated.md", "Instant pull on Zero-Trust!");
+    const snap2 = await runThreeStepSync({
+      data,
+      device: createDefaultDeviceConfig(true),
+      vault,
+      client,
+      saveData: async () => {}
+    });
+    assert.equal(snap2.pulledCount, 1);
+    assert.equal(vault.getText("WebCreated.md"), "Instant pull on Zero-Trust!");
+    assert.equal(vault.trashed.length, 0);
   });
 });

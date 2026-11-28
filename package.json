@@ -1,6 +1,6 @@
 {
   "name": "vault-relay-zero-trust",
-  "version": "3.2.0",
+  "version": "3.2.1",
   "description": "Hardened Zero-Trust manual-PAT edition of Vault Relay with outbound URL pinning, write-only/RAM token armor, and permanent Private-repo lock.",
   "private": true,
   "type": "module",
