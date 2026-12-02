@@ -17,7 +17,29 @@ jobs:
         with:
           node-version: "22"
           cache: "npm"
+      - name: Verify git tag matches manifest.json, package.json, and versions.json
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          node -e '
+            const fs = require("node:fs");
+            const tag = process.env.TAG;
+            const manifest = JSON.parse(fs.readFileSync("manifest.json", "utf8"));
+            const pkg = JSON.parse(fs.readFileSync("package.json", "utf8"));
+            const versions = JSON.parse(fs.readFileSync("versions.json", "utf8"));
+            if (manifest.version !== tag) {
+              throw new Error(`Tag ${tag} does not match manifest.json version ${manifest.version}`);
+            }
+            if (pkg.version !== tag) {
+              throw new Error(`Tag ${tag} does not match package.json version ${pkg.version}`);
+            }
+            if (!Object.prototype.hasOwnProperty.call(versions, tag)) {
+              throw new Error(`Tag ${tag} is missing from versions.json`);
+            }
+            console.log(`Verified release tag ${tag} against manifest.json, package.json, and versions.json.`);
+          '
       - run: npm ci
+      - run: npm run lint
       - run: npm test
       - run: npm run build
       - name: Package vault-relay folder zip and create GitHub Release

@@ -5,7 +5,7 @@
 
 ## Product Overview
 **One-liner:** Sync your Obsidian vault across Android, iOS, and Desktop through your own private GitHub repository in 20 seconds, with zero `.git` folders and zero middleman servers.
-**What it does:** Vault Relay (`v3.3.1`) is a free, open-source Obsidian plugin (`isDesktopOnly: false`) that syncs Markdown notes, Canvas files, Excalidraw boards, PDFs, and lightweight attachments directly between Obsidian and a private GitHub repository over GitHub's REST API. It replaces mobile-hostile `.git` working trees with 20-second Quick Token onboarding, 60-second SVG QR mobile pairing, a Public Repository Safety Lock, and 1-tap cloud restore. For security-hardened setups, a separate `zero-trust` branch removes OAuth, repo-listing endpoints, and inbound URI handlers entirely.
+**What it does:** Vault Relay (`v3.4.0`) is a free, open-source Obsidian plugin (`isDesktopOnly: false`) that syncs Markdown notes, Canvas files, Excalidraw boards, PDFs, and lightweight attachments directly between Obsidian and a private GitHub repository over GitHub's REST API. It replaces mobile-hostile `.git` working trees with 20-second Quick Token onboarding, 60-second SVG QR mobile pairing, a Public Repository Safety Lock, and 1-tap cloud restore. For security-hardened setups, a separate `zero-trust` branch removes OAuth, repo-listing endpoints, and inbound URI handlers entirely.
 **Product category:** Obsidian Sync Plugin / Private GitHub Vault Sync
 **Product type:** Free & Open-Source Obsidian Community Plugin (Desktop & Mobile)
 **Business model:** $0 forever under the MIT License; users bring their own free private GitHub repository (zero author-operated servers, zero telemetry, zero shared OAuth apps).
@@ -104,7 +104,7 @@
 **Never use (and why):** "Seamless / robust / streamline" (empty AI filler — state the concrete behavior instead), "End-to-end encrypted" (false — files are stored as readable Markdown in your private GitHub repo over HTTPS), "Official" (independent MIT community plugin).
 
 ## Proof Points
-**Verifiable product facts (`v3.3.1`):**
+**Verifiable product facts (`v3.4.0`):**
 - Zero runtime npm dependencies (`package.json` has `devDependencies` only; ships as self-contained `main.js` + `manifest.json` + `styles.css`).
 - Supports Obsidian `1.5.0+` across Windows, macOS, Linux, Android, and iOS (`"isDesktopOnly": false`).
 - Saves upload checkpoints every 10 files during large initial vault syncs and honors GitHub `Retry-After` secondary rate limits.
@@ -120,11 +120,11 @@
 
 ## Goals
 **Business goal:** Drive organic adoption, GitHub stars, and BRAT / manual `.zip` installations among multi-device Obsidian users while earning citations in search and AI answers for free Obsidian mobile sync queries.
-**Conversion action:** Primary: Install via BRAT (`alann5245-crypto/obsidian-vault-relay`) or download `vault-relay-3.3.1.zip`. Secondary: Explore the `zero-trust` branch or star the GitHub repository.
-**Current metrics (baseline 2026-11-28):** Newly released `v3.3.1` (9 releases shipped on 2026-11-28 from `1.0.0` to `3.3.1`), 0 stars, GitHub Pages enabled (`workflow` mode) awaiting initial landing page deployment.
+**Conversion action:** Primary: Install via BRAT (`nqnhat369/obsidian-vault-relay`) or download `vault-relay-3.4.0.zip`. Secondary: Explore the `zero-trust` branch or star the GitHub repository.
+**Current metrics (baseline 2026-11-28):** Newly released `v3.4.0` (9 releases shipped on 2026-11-28 from `1.0.0` to `3.3.1`), 0 stars, GitHub Pages enabled (`workflow` mode) awaiting initial landing page deployment.
 
 ## Learnings
-- Initial audit (2026-11-28): Leading the GitHub description and README above-the-fold with a 5-line capital-letter `AS-IS / USE AT YOUR OWN RISK` legal block creates immediate switching anxiety; `assets/preview.png` showed `v3.1` OAuth Device Flow (`WDJB-MJHT`) with overlapping labels instead of the `v3.3.1` Quick Token + Sync + QR UI; and the `zero-trust` branch was invisible from `main`.
+- Initial audit (2026-11-28): Leading the GitHub description and README above-the-fold with a 5-line capital-letter `AS-IS / USE AT YOUR OWN RISK` legal block creates immediate switching anxiety; `assets/preview.png` showed `v3.1` OAuth Device Flow (`WDJB-MJHT`) with overlapping labels instead of the `v3.4.0` Quick Token + Sync + QR UI; and the `zero-trust` branch was invisible from `main`.
 
 ## Changelog
-- **v1 (2026-11-28):** Initial Product Marketing Context auto-drafted and verified from `obsidian-vault-relay` `v3.3.1` (`main` and `zero-trust` branches) and live competitor documentation (`Obsidian Sync`, `Obsidian Git`, `Remotely Save`).
+- **v1 (2026-11-28):** Initial Product Marketing Context auto-drafted and verified from `obsidian-vault-relay` `v3.4.0` (`main` and `zero-trust` branches) and live competitor documentation (`Obsidian Sync`, `Obsidian Git`, `Remotely Save`).

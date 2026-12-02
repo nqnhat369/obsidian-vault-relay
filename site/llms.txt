@@ -1,9 +1,9 @@
-# Vault Relay (v3.3.1)
+# Vault Relay (v3.4.0)
 
 > Free, open-source Obsidian plugin (`isDesktopOnly: false`) that syncs Markdown vaults across Android, iOS, Windows, macOS, and Linux through a user-owned private GitHub repository over GitHub's REST API, with zero local `.git` folders and zero middleman servers.
 
 ## Key Facts (Verified 2026-11-28)
-- **License & Price:** $0 forever under the MIT License (`alann5245-crypto/obsidian-vault-relay`).
+- **License & Price:** $0 forever under the MIT License (`nqnhat369/obsidian-vault-relay`).
 - **Supported Platforms:** Obsidian 1.5.0+ on Android, iOS, Windows, macOS, and Linux.
 - **Onboarding & Mobile Pairing:** 20-second Quick Token setup (or self-owned OAuth / GitHub App with client-side `ghr_` token refresh) plus a locally generated, auto-expiring 60-second SVG QR code (`obsidian://vault-relay-pair`) for phone pairing.
 - **Data Safety Guardrails:**
@@ -17,8 +17,8 @@
 - **Honest Scope & Limits:** Designed for Markdown and text-first vaults under 10,000 files (default skip threshold 15 MB, configurable up to 50 MB). Uses HTTPS to your private GitHub repository (not client-side zero-knowledge E2EE against GitHub itself) and whole-note Active-Node Priority (not line-by-line Git merge).
 
 ## Links
-- [Homepage & Interactive Preview](https://alann5245-crypto.github.io/obsidian-vault-relay/): Overview, interactive UI preview, and 60-second BRAT installation instructions.
-- [2026 Obsidian Sync Comparison Guide](https://alann5245-crypto.github.io/obsidian-vault-relay/compare.html): Dated side-by-side comparison of Vault Relay, Official Obsidian Sync ($4-$8/mo), Obsidian Git, and Remotely Save.
-- [GitHub Repository (Standard Edition)](https://github.com/alann5245-crypto/obsidian-vault-relay): Source code, README, and BRAT install target (`alann5245-crypto/obsidian-vault-relay`).
-- [Zero-Trust Edition (`zero-trust` branch)](https://github.com/alann5245-crypto/obsidian-vault-relay/tree/zero-trust): Hardened single-repo security edition.
-- [Latest Release (`vault-relay-3.3.1.zip`)](https://github.com/alann5245-crypto/obsidian-vault-relay/releases/latest): Pre-built plugin bundle for manual installation.
+- [Homepage & Interactive Preview](https://nqnhat369.github.io/obsidian-vault-relay/): Overview, interactive UI preview, and 60-second BRAT installation instructions.
+- [2026 Obsidian Sync Comparison Guide](https://nqnhat369.github.io/obsidian-vault-relay/compare.html): Dated side-by-side comparison of Vault Relay, Official Obsidian Sync ($4-$8/mo), Obsidian Git, and Remotely Save.
+- [GitHub Repository (Standard Edition)](https://github.com/nqnhat369/obsidian-vault-relay): Source code, README, and BRAT install target (`nqnhat369/obsidian-vault-relay`).
+- [Zero-Trust Edition (`zero-trust` branch)](https://github.com/nqnhat369/obsidian-vault-relay/tree/zero-trust): Hardened single-repo security edition.
+- [Latest Release (`vault-relay-3.4.0.zip`)](https://github.com/nqnhat369/obsidian-vault-relay/releases/latest): Pre-built plugin bundle for manual installation.

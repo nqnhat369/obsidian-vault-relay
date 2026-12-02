@@ -13,8 +13,9 @@ export const GITHUB_NEW_PRIVATE_REPO_URL =
   "https://github.com/new?visibility=private&name=my-obsidian-vault";
 export const FINE_GRAINED_PAT_URL = "https://github.com/settings/personal-access-tokens/new";
 export const CLASSIC_ONE_CLICK_TOKEN_URL =
-  "https://github.com/settings/tokens/new?description=Obsidian+Vault+Relay&scopes=repo";
+  "https://github.com/settings/tokens/new?description=Vault+Relay&scopes=repo";
 
+const MAX_REPO_PAGES = 10;
 let cacheBustSeq = 0;
 
 /**
@@ -51,7 +52,7 @@ export function parseAppSlugInput(raw: string): string {
 
 export function buildPrefilledGitHubAppUrl(slug?: string): string {
   const clean = parseAppSlugInput(slug || "") || generateSuggestedAppSlug();
-  return `https://github.com/settings/apps/new?name=${encodeURIComponent(clean)}&description=Private+Obsidian+Vault+Sync&url=https://obsidian.md&webhook_active=false&public=false&contents=write`;
+  return `https://github.com/settings/apps/new?name=${encodeURIComponent(clean)}&description=Private+Vault+Sync&url=https://obsidian.md&webhook_active=false&public=false&contents=write`;
 }
 
 export function buildGitHubAppInstallUrl(appSlug: string): string {
@@ -73,7 +74,7 @@ export interface HttpResponseResult {
   status: number;
   headers: Record<string, string>;
   text: string;
-  json: any;
+  json: unknown;
 }
 
 export type HttpTransport = (req: HttpRequestOptions) => Promise<HttpResponseResult>;
@@ -166,7 +167,35 @@ export interface GitHubRelayClientConfig {
 }
 
 const defaultSleep = (ms: number): Promise<void> =>
-  new Promise((resolve) => setTimeout(resolve, ms));
+  new Promise((resolve) => window.setTimeout(resolve, ms));
+
+function asRecord(val: unknown): Record<string, unknown> {
+  return typeof val === "object" && val !== null && !Array.isArray(val)
+    ? (val as Record<string, unknown>)
+    : {};
+}
+
+function getHeaderValue(headers: Record<string, string>, lowerKey: string): string | null {
+  for (const [k, v] of Object.entries(headers || {})) {
+    if (k.toLowerCase() === lowerKey) return v;
+  }
+  return null;
+}
+
+/**
+ * Extracts RFC 5988 `rel="next"` pagination URL from GitHub `Link` response headers.
+ */
+export function parseNextPageUrl(headers: Record<string, string>): string | null {
+  const link = getHeaderValue(headers, "link");
+  if (!link) return null;
+  for (const segment of link.split(",")) {
+    const match = segment.match(/<([^>]+)>\s*;\s*rel="next"/i);
+    if (match?.[1]) {
+      return match[1].trim();
+    }
+  }
+  return null;
+}
 
 /**
  * Starts RFC 8628 Device Flow for either a GitHub App (Iv...) or OAuth App (Ov...).
@@ -180,7 +209,7 @@ export async function startGitHubDeviceFlow(
   if (!cleanId) {
     throw new VaultRelayError(
       "auth",
-      "GitHub App Client ID is not configured yet. Paste your Iv... Client ID once."
+      "GitHub App Client ID is not configured yet. Paste your Iv... or Ov... Client ID once."
     );
   }
 
@@ -202,8 +231,13 @@ export async function startGitHubDeviceFlow(
     throw new VaultRelayError("offline", "Offline — check your internet connection");
   }
 
-  const data = res.json || {};
-  const rawDesc = String(data.error_description || data.message || "");
+  const data = asRecord(res.json);
+  const rawDesc =
+    typeof data.error_description === "string"
+      ? data.error_description
+      : typeof data.message === "string"
+        ? data.message
+        : "";
   if (
     res.status === 429 ||
     res.status === 403 ||
@@ -211,22 +245,29 @@ export async function startGitHubDeviceFlow(
   ) {
     throw new VaultRelayError(
       "rate-limit",
-      "GitHub Device Flow hourly limit reached — paste a Single-Repo Token below for instant access.",
+      "GitHub Device Flow hourly limit reached — paste a fine-grained single-repo token instead.",
       res.status
     );
   }
 
-  if (res.status >= 400 || !data.device_code || !data.user_code) {
+  const deviceCode = typeof data.device_code === "string" ? data.device_code : "";
+  const userCode = typeof data.user_code === "string" ? data.user_code : "";
+  if (res.status >= 400 || !deviceCode || !userCode) {
     const msg =
       rawDesc ||
-      "Unable to start Sign in with GitHub. Make sure 'Enable Device Flow' is checked in your GitHub App.";
+      "Unable to start GitHub sign-in. Make sure 'Enable Device Flow' is checked in your GitHub app.";
     throw new VaultRelayError("auth", msg, res.status);
   }
 
+  const verificationUri =
+    typeof data.verification_uri === "string" && data.verification_uri
+      ? data.verification_uri
+      : "https://github.com/login/device";
+
   return {
-    deviceCode: String(data.device_code),
-    userCode: String(data.user_code),
-    verificationUri: String(data.verification_uri || "https://github.com/login/device"),
+    deviceCode,
+    userCode,
+    verificationUri,
     expiresIn: Number(data.expires_in) || 900,
     interval: Math.max(5, Number(data.interval) || 5)
   };
@@ -257,7 +298,7 @@ export async function pollGitHubDeviceFlowToken(
     return { status: "pending" };
   }
 
-  const data = res.json || {};
+  const data = asRecord(res.json);
   if (typeof data.access_token === "string" && data.access_token.length > 0) {
     return {
       status: "authorized",
@@ -267,7 +308,7 @@ export async function pollGitHubDeviceFlowToken(
     };
   }
 
-  const errCode = data.error;
+  const errCode = typeof data.error === "string" ? data.error : "";
   if (errCode === "authorization_pending") {
     return { status: "pending" };
   }
@@ -275,13 +316,14 @@ export async function pollGitHubDeviceFlowToken(
     return { status: "slow_down", interval: Math.max(10, Number(data.interval) || 10) };
   }
   if (errCode === "expired_token") {
-    throw new VaultRelayError("auth", "Sign-in code expired. Click Sign in with GitHub again.");
+    throw new VaultRelayError("auth", "Sign-in code expired. Start GitHub sign-in again.");
   }
   if (errCode === "access_denied") {
     throw new VaultRelayError("auth", "Sign-in was canceled on GitHub.");
   }
 
-  throw new VaultRelayError("auth", data.error_description || "Sign-in failed on GitHub.");
+  const desc = typeof data.error_description === "string" ? data.error_description : "Sign-in failed on GitHub.";
+  throw new VaultRelayError("auth", desc);
 }
 
 /**
@@ -318,21 +360,24 @@ export async function refreshGitHubDeviceToken(
     throw new VaultRelayError("offline", "Offline — waiting for connection");
   }
 
-  const data = res.json || {};
-  if (res.status >= 400 || typeof data.access_token !== "string" || !data.access_token.trim()) {
-    throw new VaultRelayError(
-      "auth",
-      data.error_description || "GitHub session expired — click Sign in with GitHub",
-      res.status
-    );
+  const data = asRecord(res.json);
+  const accessToken = typeof data.access_token === "string" ? data.access_token.trim() : "";
+  if (res.status >= 400 || !accessToken) {
+    const desc =
+      typeof data.error_description === "string" && data.error_description
+        ? data.error_description
+        : "GitHub session expired — please sign in again";
+    throw new VaultRelayError("auth", desc, res.status);
   }
 
+  const nextRefresh =
+    typeof data.refresh_token === "string" && data.refresh_token.trim()
+      ? data.refresh_token.trim()
+      : cleanRefresh;
+
   return {
-    accessToken: data.access_token.trim(),
-    refreshToken:
-      typeof data.refresh_token === "string" && data.refresh_token.trim()
-        ? data.refresh_token.trim()
-        : cleanRefresh,
+    accessToken,
+    refreshToken: nextRefresh,
     expiresIn: typeof data.expires_in === "number" ? data.expires_in : null
   };
 }
@@ -347,14 +392,25 @@ export async function fetchGitHubUser(pat: string, transport: HttpTransport): Pr
       "X-GitHub-Api-Version": "2022-11-28"
     }
   });
-  if (res.status >= 400 || typeof res.json?.login !== "string") {
+  const data = asRecord(res.json);
+  if (res.status >= 400 || typeof data.login !== "string") {
     throw new VaultRelayError("auth", "Invalid or expired GitHub sign-in", res.status);
   }
-  return res.json.login;
+  return data.login;
+}
+
+function toRepoSummary(raw: unknown): UserRepoSummary | null {
+  const r = asRecord(raw);
+  if (typeof r.full_name !== "string" || !r.full_name) return null;
+  return {
+    fullName: r.full_name,
+    isPrivate: Boolean(r.private),
+    defaultBranch: typeof r.default_branch === "string" && r.default_branch ? r.default_branch : "main"
+  };
 }
 
 /**
- * Lists accessible repositories seamlessly for:
+ * Lists accessible repositories seamlessly (following `Link: rel="next"` pagination up to 10 pages) for:
  * - GitHub App user-to-server tokens (ghu_...) via /user/installations -> /user/installations/{id}/repositories
  * - OAuth tokens (gho_...) & Fine-grained PATs (github_pat_...) via /user/repos
  */
@@ -364,19 +420,13 @@ export async function listGitHubRepos(
   onAppSlug?: (slug: string) => void
 ): Promise<UserRepoSummary[]> {
   const cleanPat = pat.trim();
-  const headers = {
+  const headers: Record<string, string> = {
     Accept: "application/vnd.github+json",
     Authorization: `Bearer ${cleanPat}`,
     "X-GitHub-Api-Version": "2022-11-28",
     "Cache-Control": "no-cache",
     Pragma: "no-cache"
   };
-
-  const toSummary = (r: any): UserRepoSummary => ({
-    fullName: String(r.full_name),
-    isPrivate: Boolean(r.private),
-    defaultBranch: String(r.default_branch || "main")
-  });
 
   if (cleanPat.startsWith("ghu_")) {
     let instRes: HttpResponseResult;
@@ -394,25 +444,35 @@ export async function listGitHubRepos(
       throw new VaultRelayError("auth", "GitHub session expired — please sign in again", 401);
     }
 
-    if (instRes.status === 200 && Array.isArray(instRes.json?.installations)) {
+    const instBody = asRecord(instRes.json);
+    if (instRes.status === 200 && Array.isArray(instBody.installations)) {
       const seen = new Map<string, UserRepoSummary>();
-      for (const inst of instRes.json.installations) {
-        if (typeof inst?.app_slug === "string" && inst.app_slug.trim()) {
+      for (const rawInst of instBody.installations) {
+        const inst = asRecord(rawInst);
+        if (typeof inst.app_slug === "string" && inst.app_slug.trim()) {
           onAppSlug?.(inst.app_slug.trim());
         }
-        if (!inst?.id) continue;
-        const repoRes = await transport({
-          url: withFreshGetUrl(
-            `https://api.github.com/user/installations/${inst.id}/repositories?per_page=100`
-          ),
-          method: "GET",
-          headers
-        });
-        if (repoRes.status === 200 && Array.isArray(repoRes.json?.repositories)) {
-          for (const r of repoRes.json.repositories) {
-            if (r && typeof r.full_name === "string") {
-              seen.set(r.full_name, toSummary(r));
+        const instId = typeof inst.id === "number" || typeof inst.id === "string" ? String(inst.id) : "";
+        if (!instId) continue;
+
+        let nextInstRepoUrl: string | null = `https://api.github.com/user/installations/${encodeURIComponent(instId)}/repositories?per_page=100`;
+        let page = 0;
+        while (nextInstRepoUrl && page < MAX_REPO_PAGES) {
+          page++;
+          const repoRes = await transport({
+            url: withFreshGetUrl(nextInstRepoUrl),
+            method: "GET",
+            headers
+          });
+          const repoBody = asRecord(repoRes.json);
+          if (repoRes.status === 200 && Array.isArray(repoBody.repositories)) {
+            for (const item of repoBody.repositories) {
+              const summary = toRepoSummary(item);
+              if (summary) seen.set(summary.fullName, summary);
             }
+            nextInstRepoUrl = parseNextPageUrl(repoRes.headers);
+          } else {
+            nextInstRepoUrl = null;
           }
         }
       }
@@ -420,80 +480,39 @@ export async function listGitHubRepos(
     }
   }
 
-  let res: HttpResponseResult;
-  try {
-    res = await transport({
-      url: withFreshGetUrl(
-        "https://api.github.com/user/repos?per_page=100&sort=updated&affiliation=owner,collaborator"
-      ),
-      method: "GET",
-      headers
-    });
-  } catch {
-    throw new VaultRelayError("offline", "Offline — check your internet connection");
+  const seen = new Map<string, UserRepoSummary>();
+  let nextUrl: string | null =
+    "https://api.github.com/user/repos?per_page=100&sort=updated&affiliation=owner,collaborator";
+  let pageCount = 0;
+
+  while (nextUrl && pageCount < MAX_REPO_PAGES) {
+    pageCount++;
+    let res: HttpResponseResult;
+    try {
+      res = await transport({
+        url: withFreshGetUrl(nextUrl),
+        method: "GET",
+        headers
+      });
+    } catch {
+      throw new VaultRelayError("offline", "Offline — check your internet connection");
+    }
+
+    if (res.status === 401) {
+      throw new VaultRelayError("auth", "Invalid or expired GitHub sign-in", 401);
+    }
+    if (res.status >= 400 || !Array.isArray(res.json)) {
+      throw new VaultRelayError("api", `Unable to list repositories (HTTP ${res.status})`, res.status);
+    }
+
+    for (const item of res.json) {
+      const summary = toRepoSummary(item);
+      if (summary) seen.set(summary.fullName, summary);
+    }
+    nextUrl = parseNextPageUrl(res.headers);
   }
 
-  if (res.status === 401) {
-    throw new VaultRelayError("auth", "Invalid or expired GitHub sign-in", 401);
-  }
-  if (res.status >= 400 || !Array.isArray(res.json)) {
-    throw new VaultRelayError("api", `Unable to list repositories (HTTP ${res.status})`, res.status);
-  }
-
-  return res.json.filter((r: any) => r && typeof r.full_name === "string").map(toSummary);
-}
-
-export async function createGitHubPrivateRepo(
-  rawName: string,
-  pat: string,
-  transport: HttpTransport
-): Promise<UserRepoSummary> {
-  const name = rawName.trim().replace(/\s+/g, "-");
-  if (!/^[A-Za-z0-9_.-]+$/.test(name) || name === "." || name === "..") {
-    throw new VaultRelayError("api", "Enter a valid repository name (letters, numbers, hyphens).");
-  }
-
-  let res: HttpResponseResult;
-  try {
-    res = await transport({
-      url: "https://api.github.com/user/repos",
-      method: "POST",
-      headers: {
-        Accept: "application/vnd.github+json",
-        Authorization: `Bearer ${pat.trim()}`,
-        "X-GitHub-Api-Version": "2022-11-28",
-        "Content-Type": "application/json"
-      },
-      body: JSON.stringify({
-        name,
-        private: true,
-        auto_init: true,
-        description: "Private Obsidian Vault"
-      })
-    });
-  } catch {
-    throw new VaultRelayError("offline", "Offline — check your internet connection");
-  }
-
-  if (res.status === 403 || res.status === 401) {
-    throw new VaultRelayError(
-      "forbidden",
-      "Click 'Create Empty Private Repo on GitHub ↗' to create the private repo in your browser, then select it.",
-      res.status
-    );
-  }
-  if (res.status === 422) {
-    throw new VaultRelayError("api", `Repository '${name}' already exists on your account.`, 422);
-  }
-  if (res.status >= 400 || typeof res.json?.full_name !== "string") {
-    throw new VaultRelayError("api", `Could not create repository (HTTP ${res.status})`, res.status);
-  }
-
-  return {
-    fullName: String(res.json.full_name),
-    isPrivate: Boolean(res.json.private),
-    defaultBranch: String(res.json.default_branch || "main")
-  };
+  return [...seen.values()];
 }
 
 export class GitHubRelayClient {
@@ -529,6 +548,10 @@ export class GitHubRelayClient {
     return `https://api.github.com/repos/${encodeURIComponent(this.owner)}/${encodeURIComponent(this.repo)}`;
   }
 
+  private isIdempotentForTransientRetry(method: HttpRequestOptions["method"], url: string): boolean {
+    return method === "GET" || url.endsWith("/git/blobs") || url.endsWith("/git/trees");
+  }
+
   private async request(
     method: HttpRequestOptions["method"],
     url: string,
@@ -536,6 +559,7 @@ export class GitHubRelayClient {
   ): Promise<HttpResponseResult> {
     let refreshedOnce = false;
     let rateRetries = 0;
+    let serverErrorRetries = 0;
 
     while (true) {
       const targetUrl = method === "GET" ? withFreshGetUrl(url) : url;
@@ -562,7 +586,7 @@ export class GitHubRelayClient {
       } catch {
         throw new VaultRelayError(
           "offline",
-          "Connection paused (progress saved) — tap Sync Now to resume"
+          "Connection paused (progress saved) — tap Sync now to resume"
         );
       }
 
@@ -578,8 +602,19 @@ export class GitHubRelayClient {
         throw new VaultRelayError("auth", "Invalid or expired GitHub sign-in", 401);
       }
 
-      const retryAfterRaw = this.headerValue(res.headers, "retry-after");
-      const msgText = String(res.json?.message || res.text || "");
+      if (
+        (res.status === 500 || res.status === 502 || res.status === 503 || res.status === 504) &&
+        serverErrorRetries < 2 &&
+        this.isIdempotentForTransientRetry(method, url)
+      ) {
+        serverErrorRetries++;
+        await this.sleepFn(1000 * 2 ** (serverErrorRetries - 1));
+        continue;
+      }
+
+      const retryAfterRaw = getHeaderValue(res.headers, "retry-after");
+      const jsonObj = asRecord(res.json);
+      const msgText = typeof jsonObj.message === "string" ? jsonObj.message : res.text || "";
       const isSecondaryRateLimit =
         res.status === 429 ||
         (res.status === 403 &&
@@ -596,13 +631,13 @@ export class GitHubRelayClient {
         }
         throw new VaultRelayError(
           "rate-limit",
-          "GitHub burst limit reached — wait a minute and click Sync Now (progress saved)",
+          "GitHub burst limit reached — wait a minute and click Sync now (progress saved)",
           res.status
         );
       }
 
       if (res.status === 403) {
-        const remaining = this.headerValue(res.headers, "x-ratelimit-remaining");
+        const remaining = getHeaderValue(res.headers, "x-ratelimit-remaining");
         if (remaining === "0") {
           throw new VaultRelayError("rate-limit", "GitHub hourly limit reached — try again shortly", 403);
         }
@@ -619,13 +654,6 @@ export class GitHubRelayClient {
     }
   }
 
-  private headerValue(headers: Record<string, string>, lowerKey: string): string | null {
-    for (const [k, v] of Object.entries(headers || {})) {
-      if (k.toLowerCase() === lowerKey) return v;
-    }
-    return null;
-  }
-
   async verifyRepoAccess(): Promise<RepoAccessReport> {
     const res = await this.request("GET", this.repoBase);
     if (res.status === 404) {
@@ -635,15 +663,19 @@ export class GitHubRelayClient {
       throw new VaultRelayError("api", `GitHub HTTP ${res.status}`, res.status);
     }
 
-    const data = res.json || {};
-    const rem = this.headerValue(res.headers, "x-ratelimit-remaining");
-    const lim = this.headerValue(res.headers, "x-ratelimit-limit");
+    const data = asRecord(res.json);
+    const perms = asRecord(data.permissions);
+    const rem = getHeaderValue(res.headers, "x-ratelimit-remaining");
+    const lim = getHeaderValue(res.headers, "x-ratelimit-limit");
 
     return {
-      fullName: data.full_name || `${this.owner}/${this.repo}`,
+      fullName: typeof data.full_name === "string" && data.full_name ? data.full_name : `${this.owner}/${this.repo}`,
       isPrivate: Boolean(data.private),
-      defaultBranch: data.default_branch || "main",
-      canPush: data.permissions ? Boolean(data.permissions.push) : true,
+      defaultBranch:
+        typeof data.default_branch === "string" && data.default_branch ? data.default_branch : "main",
+      canPush: "permissions" in data && typeof data.permissions === "object" && data.permissions !== null
+        ? Boolean(perms.push)
+        : true,
       rateRemaining: rem !== null ? Number(rem) : null,
       rateLimit: lim !== null ? Number(lim) : null
     };
@@ -658,7 +690,7 @@ export class GitHubRelayClient {
       throw new VaultRelayError("api", `GitHub HTTP ${repoRes.status}`, repoRes.status);
     }
 
-    const repoInfo = repoRes.json || {};
+    const repoInfo = asRecord(repoRes.json);
     const isPrivate = Boolean(repoInfo.private);
     if (!isPrivate && !this.allowPublicRepo) {
       throw new VaultRelayError(
@@ -667,12 +699,16 @@ export class GitHubRelayClient {
       );
     }
 
-    if (!this.customBranchLocked && typeof repoInfo.default_branch === "string" && repoInfo.default_branch.trim()) {
-      this.branch = repoInfo.default_branch.trim();
+    const defBranch =
+      typeof repoInfo.default_branch === "string" && repoInfo.default_branch.trim()
+        ? repoInfo.default_branch.trim()
+        : "main";
+    if (!this.customBranchLocked) {
+      this.branch = defBranch;
     }
 
     // Never trust repoInfo.size === 0 (GitHub measures size in KB asynchronously, so small repos report 0 KB!).
-    // Truly empty 0-commit repositories are authoritatively detected via HTTP 409 / 404 on /git/ref/heads/<branch> below.
+    // Truly empty 0-commit repositories are authoritatively detected via HTTP 409 / 404 on /git/ref/heads/<branch>.
     const encodedBranch = this.branch.split("/").map(encodeURIComponent).join("/");
     const refRes = await this.request("GET", `${this.repoBase}/git/ref/heads/${encodedBranch}`);
 
@@ -688,7 +724,6 @@ export class GitHubRelayClient {
     }
 
     if (refRes.status === 404) {
-      const defBranch = repoInfo.default_branch || "main";
       if (this.customBranchLocked && defBranch !== this.branch) {
         throw new VaultRelayError(
           "branch-missing",
@@ -710,7 +745,9 @@ export class GitHubRelayClient {
       throw new VaultRelayError("api", `Could not read branch (HTTP ${refRes.status})`, refRes.status);
     }
 
-    const headCommitSha: string = refRes.json?.object?.sha;
+    const refBody = asRecord(refRes.json);
+    const refObj = asRecord(refBody.object);
+    const headCommitSha = typeof refObj.sha === "string" ? refObj.sha : "";
     if (!headCommitSha) {
       throw new VaultRelayError("api", "Incomplete branch response from GitHub");
     }
@@ -719,21 +756,30 @@ export class GitHubRelayClient {
     if (commitRes.status >= 400) {
       throw new VaultRelayError("api", `Could not read cloud state (HTTP ${commitRes.status})`);
     }
-    const baseTreeSha: string = commitRes.json?.tree?.sha;
+    const commitBody = asRecord(commitRes.json);
+    const commitTree = asRecord(commitBody.tree);
+    const baseTreeSha = typeof commitTree.sha === "string" ? commitTree.sha : "";
+    if (!baseTreeSha) {
+      throw new VaultRelayError("api", "Incomplete commit tree response from GitHub");
+    }
 
     const treeRes = await this.request("GET", `${this.repoBase}/git/trees/${baseTreeSha}?recursive=1`);
     if (treeRes.status >= 400) {
       throw new VaultRelayError("api", `Could not list cloud files (HTTP ${treeRes.status})`);
     }
-    if (treeRes.json?.truncated) {
+    const treeBody = asRecord(treeRes.json);
+    if (treeBody.truncated) {
       // shortcut: GitHub recursive tree caps at 100,000 entries / 7 MB, upgrade to sub-tree walking if vault exceeds 100k files
       throw new VaultRelayError("tree-truncated", "Vault exceeds 100,000 files — stopped safely");
     }
 
     const files = new Map<string, string>();
-    for (const entry of treeRes.json?.tree || []) {
-      if (entry && entry.type === "blob" && typeof entry.path === "string" && typeof entry.sha === "string") {
-        files.set(entry.path, entry.sha);
+    if (Array.isArray(treeBody.tree)) {
+      for (const rawEntry of treeBody.tree) {
+        const entry = asRecord(rawEntry);
+        if (entry.type === "blob" && typeof entry.path === "string" && typeof entry.sha === "string") {
+          files.set(entry.path, entry.sha);
+        }
       }
     }
 
@@ -749,10 +795,11 @@ export class GitHubRelayClient {
 
   async downloadBlob(sha: string): Promise<Uint8Array> {
     const res = await this.request("GET", `${this.repoBase}/git/blobs/${sha}`);
-    if (res.status >= 400 || typeof res.json?.content !== "string") {
+    const body = asRecord(res.json);
+    if (res.status >= 400 || typeof body.content !== "string") {
       throw new VaultRelayError("api", "Could not download cloud file", res.status);
     }
-    return base64ToBytes(res.json.content);
+    return base64ToBytes(body.content);
   }
 
   async uploadBlob(bytes: Uint8Array): Promise<string> {
@@ -760,10 +807,11 @@ export class GitHubRelayClient {
       content: bytesToBase64(bytes),
       encoding: "base64"
     });
-    if (res.status >= 400 || typeof res.json?.sha !== "string") {
+    const body = asRecord(res.json);
+    if (res.status >= 400 || typeof body.sha !== "string") {
       throw new VaultRelayError("api", `Could not upload file (HTTP ${res.status})`, res.status);
     }
-    return res.json.sha;
+    return body.sha;
   }
 
   async bootstrapEmptyRepoFirstFile(
@@ -780,13 +828,19 @@ export class GitHubRelayClient {
     if (res.status >= 400) {
       throw new VaultRelayError("api", `Could not initialize empty repository (HTTP ${res.status})`, res.status);
     }
-    const commitSha: string = res.json?.commit?.sha;
-    const blobSha: string = res.json?.content?.sha;
-    let treeSha: string | undefined = res.json?.commit?.tree?.sha;
+    const body = asRecord(res.json);
+    const commitObj = asRecord(body.commit);
+    const contentObj = asRecord(body.content);
+    const commitTreeObj = asRecord(commitObj.tree);
+
+    const commitSha = typeof commitObj.sha === "string" ? commitObj.sha : "";
+    const blobSha = typeof contentObj.sha === "string" ? contentObj.sha : "";
+    let treeSha = typeof commitTreeObj.sha === "string" ? commitTreeObj.sha : "";
 
     if (!treeSha && commitSha) {
       const cRes = await this.request("GET", `${this.repoBase}/git/commits/${commitSha}`);
-      treeSha = cRes.json?.tree?.sha;
+      const cTree = asRecord(asRecord(cRes.json).tree);
+      treeSha = typeof cTree.sha === "string" ? cTree.sha : "";
     }
 
     if (!commitSha || !treeSha || !blobSha) {
@@ -817,20 +871,22 @@ export class GitHubRelayClient {
     if (treeRes.status === 422) {
       throw new VaultRelayError("stale-blob", "Temporary upload cache expired", 422);
     }
-    if (treeRes.status >= 400 || typeof treeRes.json?.sha !== "string") {
+    const treeBody = asRecord(treeRes.json);
+    if (treeRes.status >= 400 || typeof treeBody.sha !== "string") {
       throw new VaultRelayError("api", `Could not save cloud snapshot (HTTP ${treeRes.status})`, treeRes.status);
     }
 
     const commitRes = await this.request("POST", `${this.repoBase}/git/commits`, {
       message: params.message,
-      tree: treeRes.json.sha,
+      tree: treeBody.sha,
       parents: [params.headCommitSha]
     });
-    if (commitRes.status >= 400 || typeof commitRes.json?.sha !== "string") {
+    const commitBody = asRecord(commitRes.json);
+    if (commitRes.status >= 400 || typeof commitBody.sha !== "string") {
       throw new VaultRelayError("api", `Could not finalize cloud snapshot (HTTP ${commitRes.status})`, commitRes.status);
     }
 
-    const newCommitSha: string = commitRes.json.sha;
+    const newCommitSha = commitBody.sha;
     const encodedBranch = this.branch.split("/").map(encodeURIComponent).join("/");
     const refRes = await this.request("PATCH", `${this.repoBase}/git/refs/heads/${encodedBranch}`, {
       sha: newCommitSha,

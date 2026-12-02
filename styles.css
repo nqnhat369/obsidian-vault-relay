@@ -1,16 +1,18 @@
 /* ═══════════════════════════════════════════════════════════════════════════
-   Vault Relay v3.3.1 — Pure Native Obsidian Theme Integration (Desktop & Mobile)
-   Scoped to `body` (never `:root`) so Obsidian's `.theme-dark` / `.theme-light`
-   variables always resolve accurately on Obsidian 1.5 -> 1.15+.
+   Vault Relay — Native Obsidian Theme Integration (Desktop & Mobile)
+   Scoped strictly to plugin containers (.vr-modal, .vr-settings, .vr-statusbar-pill)
+   with iOS 15+ rgba fallbacks and zero !important overrides.
    ═══════════════════════════════════════════════════════════════════════════ */
 
-body {
+.vr-modal,
+.vr-settings,
+.vr-statusbar-pill {
   --vr-accent: var(--interactive-accent);
   --vr-accent-hover: var(--interactive-accent-hover);
   --vr-accent-text: var(--text-accent);
   --vr-on-accent: var(--text-on-accent);
-  --vr-accent-soft: color-mix(in srgb, var(--text-accent) 14%, transparent);
-  --vr-accent-border: color-mix(in srgb, var(--text-accent) 36%, transparent);
+  --vr-accent-soft: rgba(124, 108, 240, 0.14);
+  --vr-accent-border: rgba(124, 108, 240, 0.36);
 
   --vr-bg: var(--background-primary);
   --vr-surface: var(--background-secondary);
@@ -27,12 +29,12 @@ body {
 
   --vr-ok: var(--text-success);
   --vr-warn: var(--text-warning);
-  --vr-warn-soft: color-mix(in srgb, var(--text-warning) 13%, transparent);
-  --vr-warn-border: color-mix(in srgb, var(--text-warning) 36%, transparent);
+  --vr-warn-soft: rgba(224, 168, 46, 0.14);
+  --vr-warn-border: rgba(224, 168, 46, 0.36);
 
   --vr-err: var(--text-error);
-  --vr-err-soft: color-mix(in srgb, var(--text-error) 13%, transparent);
-  --vr-err-border: color-mix(in srgb, var(--text-error) 38%, transparent);
+  --vr-err-soft: rgba(233, 83, 83, 0.14);
+  --vr-err-border: rgba(233, 83, 83, 0.38);
 
   --vr-r-sm: 6px;
   --vr-r-md: 10px;
@@ -41,13 +43,21 @@ body {
   --vr-t: 150ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .vr-modal *,
-  .vr-settings *,
-  .vr-statusbar-pill * {
-    transition-duration: 0.01ms !important;
-    animation-duration: 0.01ms !important;
+@supports (color: color-mix(in srgb, red 50%, transparent)) {
+  .vr-modal,
+  .vr-settings,
+  .vr-statusbar-pill {
+    --vr-accent-soft: color-mix(in srgb, var(--text-accent) 14%, transparent);
+    --vr-accent-border: color-mix(in srgb, var(--text-accent) 36%, transparent);
+    --vr-warn-soft: color-mix(in srgb, var(--text-warning) 13%, transparent);
+    --vr-warn-border: color-mix(in srgb, var(--text-warning) 36%, transparent);
+    --vr-err-soft: color-mix(in srgb, var(--text-error) 13%, transparent);
+    --vr-err-border: color-mix(in srgb, var(--text-error) 38%, transparent);
   }
+}
+
+.vr-hidden {
+  display: none;
 }
 
 .vr-modal button:focus-visible,
@@ -56,7 +66,7 @@ body {
 .vr-settings button:focus-visible,
 .vr-settings summary:focus-visible,
 .vr-statusbar-pill:focus-visible {
-  outline: 2px solid var(--vr-accent-text) !important;
+  outline: 2px solid var(--vr-accent-text);
   outline-offset: 2px;
 }
 
@@ -114,7 +124,7 @@ body {
 .modal.vr-sync-dialog {
   width: min(468px, 94vw);
   padding: 18px 20px calc(18px + env(safe-area-inset-bottom, 0px));
-  border-radius: var(--vr-r-lg);
+  border-radius: 14px;
 }
 
 .is-mobile .modal.vr-sync-dialog {
@@ -187,7 +197,7 @@ body {
   animation: vr-spin 1s linear infinite;
 }
 
-/* Segmented Switcher (Auth Modes & Pairing Tabs) */
+/* Segmented Switcher */
 .vr-seg-bar {
   display: grid;
   grid-template-columns: 1fr 1fr;
@@ -410,12 +420,15 @@ select.vr-pair-input option {
   overflow: hidden;
 }
 
-.vr-track-fill {
-  height: 100%;
+.vr-track-svg {
+  display: block;
   width: 100%;
-  background: var(--vr-accent);
-  transform-origin: left center;
-  transition: transform 160ms ease;
+  height: 100%;
+}
+
+.vr-track-fill {
+  fill: var(--vr-accent);
+  transition: width 160ms ease;
 }
 
 .vr-status-row {
@@ -591,14 +604,16 @@ select.vr-pair-input option {
   cursor: not-allowed;
 }
 
-.vr-btn-accent {
-  background: var(--vr-accent) !important;
-  color: var(--vr-on-accent) !important;
-  border-color: transparent !important;
+.vr-modal .vr-btn.vr-btn-accent,
+.vr-settings .vr-btn.vr-btn-accent {
+  background: var(--vr-accent);
+  color: var(--vr-on-accent);
+  border-color: transparent;
 }
 
-.vr-btn-accent:hover:not(:disabled) {
-  background: var(--vr-accent-hover) !important;
+.vr-modal .vr-btn.vr-btn-accent:hover:not(:disabled),
+.vr-settings .vr-btn.vr-btn-accent:hover:not(:disabled) {
+  background: var(--vr-accent-hover);
 }
 
 .vr-footer {
@@ -639,7 +654,7 @@ select.vr-pair-input option {
   text-decoration: underline;
 }
 
-/* ─── Settings Tab (100% Native Obsidian Setting Rows — Zero Custom Card Overrides!) ─── */
+/* ─── Settings Tab (100% Native Obsidian Setting Rows) ─── */
 .vr-settings {
   color: var(--vr-text);
 }
@@ -724,4 +739,13 @@ select.vr-pair-input option {
   line-height: 1.48;
   color: var(--vr-muted);
   padding: 12px 2px 4px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .vr-modal *,
+  .vr-settings *,
+  .vr-statusbar-pill * {
+    transition-duration: 0.01ms;
+    animation-duration: 0.01ms;
+  }
 }

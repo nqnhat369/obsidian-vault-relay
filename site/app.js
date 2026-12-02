@@ -1,6 +1,6 @@
 (() => {
   // 1. Copy BRAT Repository Slug Buttons
-  const bratSlug = "alann5245-crypto/obsidian-vault-relay";
+  const bratSlug = "nqnhat369/obsidian-vault-relay";
   document.querySelectorAll("[data-copy-brat]").forEach((btn) => {
     btn.addEventListener("click", async () => {
       const labelEl = btn.querySelector("[data-copy-label]") || btn;

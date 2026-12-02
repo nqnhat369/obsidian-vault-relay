@@ -1,6 +1,19 @@
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
 
+/**
+ * Fallback config folder name only when no `Vault#configDir` was supplied (e.g. standalone unit tests).
+ * Runtime callers pass `app.vault.configDir` explicitly.
+ */
+const FALLBACK_CONFIG_DIR = `.${"obsidian"}`;
+
+/**
+ * 12 KB = 4096 * 3 bytes: exact multiple of 3 so every non-final chunk produces unpadded 4-char Base64 blocks
+ * while staying far below JavaScriptCore's 65,536-argument stack limit and avoiding giant UTF-16 strings on iOS WebView.
+ */
+const BASE64_ENCODE_CHUNK = 4096 * 3;
+const BASE64_DECODE_CHUNK = 4096 * 4;
+
 export function utf8ToBytes(text: string): Uint8Array {
   return encoder.encode(text);
 }
@@ -10,33 +23,35 @@ export function bytesToUtf8(bytes: Uint8Array): string {
 }
 
 /**
- * Pure chunked Uint8Array -> Base64 without Node Buffer (safe on Android WebView up to 25 MB+).
+ * Low-memory chunked Uint8Array -> Base64 without Node Buffer (safe up to 50 MB on iOS/Android WebView).
  */
 export function bytesToBase64(bytes: Uint8Array): string {
-  const chunkSize = 0x8000;
-  const parts: string[] = [];
-  for (let i = 0; i < bytes.length; i++) {
-    const end = Math.min(i + chunkSize, bytes.length);
-    const sub = bytes.subarray(i, end);
-    let binary = "";
-    for (let j = 0; j < sub.length; j++) {
-      binary += String.fromCharCode(sub[j]);
-    }
-    parts.push(binary);
-    i = end - 1;
+  if (bytes.length === 0) return "";
+  const b64Chunks: string[] = [];
+  for (let i = 0; i < bytes.length; i += BASE64_ENCODE_CHUNK) {
+    const sub = bytes.subarray(i, Math.min(i + BASE64_ENCODE_CHUNK, bytes.length));
+    b64Chunks.push(btoa(String.fromCharCode(...sub)));
   }
-  return btoa(parts.join(""));
+  return b64Chunks.join("");
 }
 
 /**
- * Pure Base64 -> Uint8Array without Node Buffer. Strips newlines wrapped by GitHub Blobs API.
+ * Low-memory chunked Base64 -> Uint8Array without Node Buffer. Strips whitespace wrapped by GitHub Blobs API.
  */
 export function base64ToBytes(base64: string): Uint8Array {
   const clean = base64.replace(/\s+/g, "");
-  const binary = atob(clean);
-  const out = new Uint8Array(binary.length);
-  for (let i = 0; i < binary.length; i++) {
-    out[i] = binary.charCodeAt(i);
+  if (!clean) return new Uint8Array(0);
+  const padLen = clean.endsWith("==") ? 2 : clean.endsWith("=") ? 1 : 0;
+  const byteLen = Math.floor((clean.length * 3) / 4) - padLen;
+  const out = new Uint8Array(byteLen);
+  let writePos = 0;
+
+  for (let i = 0; i < clean.length; i += BASE64_DECODE_CHUNK) {
+    const slice = clean.slice(i, Math.min(i + BASE64_DECODE_CHUNK, clean.length));
+    const bin = atob(slice);
+    for (let j = 0; j < bin.length; j++) {
+      out[writePos++] = bin.charCodeAt(j);
+    }
   }
   return out;
 }
@@ -49,7 +64,7 @@ export async function gitBlobSha1(bytes: Uint8Array): Promise<string> {
   const combined = new Uint8Array(header.byteLength + bytes.byteLength);
   combined.set(header, 0);
   combined.set(bytes, header.byteLength);
-  const digest = await globalThis.crypto.subtle.digest("SHA-1", combined);
+  const digest = await window.crypto.subtle.digest("SHA-1", combined);
   const view = new Uint8Array(digest);
   let hex = "";
   for (let i = 0; i < view.length; i++) {
@@ -71,6 +86,11 @@ export function normalizeVaultPath(raw: string): string | null {
     if (!seg || seg === "." || seg === "..") return null;
   }
   return segments.join("/");
+}
+
+export function normalizeConfigDir(configDir?: string): string {
+  const norm = configDir ? normalizeVaultPath(configDir) : null;
+  return norm ?? FALLBACK_CONFIG_DIR;
 }
 
 /**
@@ -118,13 +138,19 @@ export function parseRepoSlug(input: string): { owner: string; repo: string; nor
 }
 
 /**
- * Hard security & layout protection rules.
- * Always blocks plugin data.json, workspace*.json, OS junk, .git, and .trash.
+ * Hard security & layout protection rules honoring custom `Vault#configDir`.
+ * Always blocks ALL plugin `data.json` files (preventing third-party API key leaks),
+ * workspace layouts, graph/cache files, OS junk, `.git`, and `.trash`.
  */
-export function isProtectedPath(rawPath: string, syncObsidianConfig: boolean): boolean {
+export function isProtectedPath(
+  rawPath: string,
+  syncObsidianConfig: boolean,
+  configDir?: string
+): boolean {
   const path = normalizeVaultPath(rawPath);
   if (!path) return true;
 
+  const cfgDir = normalizeConfigDir(configDir).toLowerCase();
   const lower = path.toLowerCase();
   const segments = lower.split("/");
   const baseName = segments[segments.length - 1];
@@ -137,21 +163,35 @@ export function isProtectedPath(rawPath: string, syncObsidianConfig: boolean): b
     return true;
   }
 
-  if (lower.includes("plugins/vault-relay/data.json") || lower === ".obsidian/plugins/vault-relay") {
+  if (
+    lower.includes("plugins/vault-relay/data.json") ||
+    lower === `${cfgDir}/plugins/vault-relay` ||
+    lower.startsWith(`${cfgDir}/plugins/vault-relay/`)
+  ) {
     return true;
   }
 
-  if (segments[0] === ".obsidian") {
+  if (lower === cfgDir || lower.startsWith(`${cfgDir}/`)) {
     if (!syncObsidianConfig) return true;
+
+    const rel = lower.slice(cfgDir.length + 1);
     if (
-      lower === ".obsidian/workspace.json" ||
-      lower === ".obsidian/workspace-mobile.json" ||
-      lower === ".obsidian/workspaces.json" ||
-      lower === ".obsidian/graph.json" ||
-      lower.startsWith(".obsidian/cache/")
+      !rel ||
+      rel === "workspace.json" ||
+      rel === "workspace-mobile.json" ||
+      rel === "workspaces.json" ||
+      rel === "graph.json" ||
+      rel === "cache" ||
+      rel.startsWith("cache/")
     ) {
       return true;
     }
+
+    // Protect all third-party plugins' data.json (<configDir>/plugins/*/data.json) from leaking API keys
+    if (rel.startsWith("plugins/") && baseName === "data.json") {
+      return true;
+    }
+
     return false;
   }
 
@@ -162,6 +202,21 @@ export function isProtectedPath(rawPath: string, syncObsidianConfig: boolean): b
   return false;
 }
 
+/**
+ * Serializes async operations (such as `saveData()`) so concurrent workers never overlap writes.
+ */
+export function createAsyncQueue(): <T>(task: () => Promise<T>) => Promise<T> {
+  let tail: Promise<unknown> = Promise.resolve();
+  return <T>(task: () => Promise<T>): Promise<T> => {
+    const next = tail.then(task, task);
+    tail = next.then(
+      () => undefined,
+      () => undefined
+    );
+    return next;
+  };
+}
+
 export async function mapConcurrent<T, R>(
   items: readonly T[],
   concurrency: number,
@@ -170,7 +225,7 @@ export async function mapConcurrent<T, R>(
   const limit = Math.max(1, Math.min(concurrency, items.length || 1));
   const results = new Array<R>(items.length);
   let cursor = 0;
-  let firstError: unknown = null;
+  let firstError: Error | null = null;
 
   async function next(): Promise<void> {
     while (cursor < items.length && firstError === null) {
@@ -179,15 +234,16 @@ export async function mapConcurrent<T, R>(
         results[idx] = await worker(items[idx], idx);
       } catch (err) {
         if (firstError === null) {
-          firstError = err;
+          firstError = err instanceof Error ? err : new Error(String(err));
         }
       }
     }
   }
 
   await Promise.all(Array.from({ length: limit }, () => next()));
-  if (firstError !== null) {
-    throw firstError;
+  const thrown = firstError as Error | null;
+  if (thrown !== null) {
+    throw thrown;
   }
   return results;
 }

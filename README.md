@@ -2,18 +2,18 @@
 
 **Sync your Obsidian vault across Android, iOS, and Desktop through your own private GitHub repository.**
 
-Connect a private GitHub repo in 20 seconds, pair your phone with an expiring 60-second QR code, and keep your Markdown notes backed up with full commit history for $0/month.
+Connect a private GitHub repo with a single-repo fine-grained token, pair your phone via QR with explicit confirmation, and keep your Markdown notes backed up with full commit history for $0/month.
 
-[![Latest Release](https://img.shields.io/github/v/release/alann5245-crypto/obsidian-vault-relay?label=release&color=0d9488)](https://github.com/alann5245-crypto/obsidian-vault-relay/releases/latest)
-[![Platforms](https://img.shields.io/badge/platforms-Android%20%7C%20iOS%20%7C%20Desktop-0f172a)](https://github.com/alann5245-crypto/obsidian-vault-relay#install-in-60-seconds)
+[![Latest Release](https://img.shields.io/github/v/release/nqnhat369/obsidian-vault-relay?label=release&color=0d9488)](https://github.com/nqnhat369/obsidian-vault-relay/releases/latest)
+[![Platforms](https://img.shields.io/badge/platforms-Android%20%7C%20iOS%20%7C%20Desktop-0f172a)](https://github.com/nqnhat369/obsidian-vault-relay#install-in-60-seconds)
 [![License: MIT](https://img.shields.io/badge/license-MIT-14b8a6)](LICENSE)
 [![Zero Backend](https://img.shields.io/badge/architecture-100%25%20local%20to%20GitHub-334155)](#security--privacy-architecture)
 
-[**Install via BRAT (60s)**](#option-1-install-via-brat-recommended-on-mobile--desktop) · [**Download v3.3.1 (.zip)**](https://github.com/alann5245-crypto/obsidian-vault-relay/releases/latest) · [**Live Website & Comparison Guide**](https://alann5245-crypto.github.io/obsidian-vault-relay/) · [**Zero-Trust Edition (`zero-trust` branch)**](https://github.com/alann5245-crypto/obsidian-vault-relay/tree/zero-trust)
+[**Install via BRAT (60s)**](#option-1-install-via-brat-recommended-on-mobile--desktop) · [**Download v3.4.0 (.zip)**](https://github.com/nqnhat369/obsidian-vault-relay/releases/latest) · [**Live Website & Comparison Guide**](https://nqnhat369.github.io/obsidian-vault-relay/) · [**Zero-Trust Edition (`zero-trust` branch)**](https://github.com/nqnhat369/obsidian-vault-relay/tree/zero-trust)
 
 > **100% Local-to-GitHub Architecture:** Vault Relay runs inside Obsidian and talks directly to `api.github.com` over HTTPS. There are zero author-operated servers, zero shared OAuth apps, and zero telemetry.
 
-![Vault Relay v3.3.1 — Native Obsidian Sync Modal, 20-Second Quick Token Setup, and 60-Second Mobile QR Pairing](assets/preview.png)
+![Vault Relay — Native Obsidian Sync Modal, Single-Repo Token Setup, and Mobile QR Pairing](assets/preview.png)
 
 ---
 
@@ -29,13 +29,13 @@ Vault Relay replaces the `.git` working tree with atomic REST sync directly agai
 
 ---
 
-## How Vault Relay Compares *(Verified Nov 2026)*
+## How Vault Relay Compares *(Verified Dec 2026)*
 
-| Capability | **Vault Relay (`v3.3.1`)** | **Obsidian Sync** *(Official)* | **Obsidian Git** | **Remotely Save** |
+| Capability | **Vault Relay (`v3.4.0`)** | **Obsidian Sync** *(Official)* | **Obsidian Git** | **Remotely Save** |
 | :--- | :--- | :--- | :--- | :--- |
 | **Price** | **$0** (MIT + free private GitHub repo) | $4/mo Standard · $8/mo Plus *(billed annually)* | $0 (MIT) | $0 core · Paid PRO add-ons |
 | **Android & iOS Reliability** | **Built for Mobile & Desktop** (REST API, 10-file sleep checkpoints) | Native first-party mobile sync | Marked *"highly unstable"* on mobile in official docs (`isomorphic-git` RAM limits) | Supported via S3, Dropbox, OneDrive, WebDAV |
-| **First-Run Setup** | **~20s Quick Token** + **60s QR code** for phone | Sign in with Obsidian account | Requires `.git` clone, token setup, and merge config | Requires S3 bucket keys, WebDAV server, or cloud OAuth |
+| **First-Run Setup** | **Single-repo fine-grained PAT** + **QR pairing** with confirmation | Sign in with Obsidian account | Requires `.git` clone, token setup, and merge config | Requires S3 bucket keys, WebDAV server, or cloud OAuth |
 | **Private GitHub Repo Backend** | **Yes** (zero `.git` folder inside vault) | Uses Obsidian's cloud servers | Yes (requires local `.git` working tree) | Not listed in supported backends |
 | **Accidental Public-Repo Protection** | **Automatic hard-block** if repo is Public | Private by default | Manual repo visibility check | Bucket policy managed by user |
 | **Offline Edit Collisions** | **Active-Node Priority** + **1-Tap Cloud Restore** (zero conflict files) | Live merge + version history | Manual conflict markers in Markdown | Duplicate conflict files (Smart Conflict in PRO) |
@@ -49,28 +49,28 @@ Vault Relay replaces the `.git` working tree with atomic REST sync directly agai
 
 ---
 
-## What You Get in v3.3.1
+## What You Get in v3.4.0
 
-### 1. 20-Second Connect + 60-Second Mobile QR Pairing
-- **Quick Token (Default, 1 Browser Tab):** Click **1A. Pre-filled 1-Click Token ↗** (or **1B. Single-Repo Token ↗** with `Contents: Read and write`), paste the token, and pick your private vault from the auto-loaded dropdown.
-- **Pair Mobile via SVG QR:** Open `Settings → Vault Relay → Pair Mobile (QR)` on your laptop and scan the 60-second locally generated SVG QR code (`obsidian://vault-relay-pair`) with your phone camera. Zero WebView camera permissions required.
-- **Optional Self-Owned OAuth / GitHub App:** Includes an in-app step-by-step guide (`Application name`, `https://obsidian.md`, `☑ Enable Device Flow`) with automatic client-side `ghr_` token refresh.
+### 1. Least-Privilege Onboarding + Confirmed QR Pairing
+- **Single-Repo Fine-Grained Token (Recommended Default):** Click **Single-repo token ↗** to grant `Contents: Read and write` on **only 1 private repository**, paste the token, and pick your private vault from the paginated dropdown *(Classic `repo`-scope token remains available as a clearly labeled fallback)*.
+- **Pair Mobile via SVG QR (Optional AES-256 PIN + Confirmation Gate):** Open `Settings → Vault Relay → Pair mobile (QR)` on your laptop. You can set an optional 4+-character PIN to encrypt the QR payload with **Web Crypto PBKDF2 + AES-256-GCM** and enforce a **15-minute cryptographic expiry**, or scan directly in private (auto-hiding the QR screen after 60s). Incoming `obsidian://vault-relay-pair` links always require explicit **Confirm & pair** approval showing the target `owner/repo` and `branch` before any settings change.
+- **Optional Self-Owned OAuth / GitHub App:** Includes an in-app step-by-step guide (`Application name`, `https://obsidian.md`, `Enable Device Flow`) with automatic client-side `ghr_` token refresh.
 
-### 2. Four Built-In Data Guardrails
+### 2. Five Built-In Data & Secret Guardrails
 - **Public Repository Safety Lock:** Verifies repository visibility before syncing and blocks transfers automatically if the target repo is Public, preventing accidental exposure of private journals.
-- **One-Time First-Sync Safety Gate:** When connecting a second device that already contains local notes, Vault Relay pauses once and lets you choose **Use Cloud Version** (moving replaced local drafts safely to Obsidian Trash) or **Push This Device**.
-- **Active-Node Priority + 1-Tap Cloud Restore:** Untouched edits from your other devices pull down automatically (`↓`). Notes edited on your current device push cleanly (`↑`) without creating `(conflict-...)` clutter, while surfacing a 1-tap **Restore** button and GitHub **History** link whenever a newer cloud version is replaced.
-- **Cross-OS Filename & Sleep Resilience:** Normalizes file paths to Unicode `NFC` across macOS/iOS and Windows/Android/Linux, skips case-only duplicates (`Note.md` vs `note.md`) instead of overwriting siblings, saves upload checkpoints every 10 files if your phone screen sleeps, and honors GitHub `Retry-After` rate limits.
+- **Third-Party Plugin `data.json` Protection & Custom `configDir` Support:** Honors custom vault configuration directories (`Vault#configDir`, e.g. `.obsidian-mobile`) and automatically excludes `<configDir>/plugins/*/data.json` even when syncing configuration settings, preventing other plugins' API keys (OpenAI, Readwise, S3, etc.) from leaking to GitHub.
+- **One-Time First-Sync Safety Gate:** When connecting a second device that already contains local notes, Vault Relay pauses once and lets you choose **Use cloud version** (moving replaced local drafts safely to Trash) or **Push this device**.
+- **Mid-Sync Edit Safety + Active-Node Priority + 1-Tap Restore:** Re-verifies exact uploaded blob SHA-1s on mid-sync edits, scopes filesystem event suppression strictly to active file writes, serializes `data.json` saves, and offers a 1-tap **Restore** button whenever a newer cloud version is replaced.
+- **Cross-OS Filename, 5xx Retry & Sleep Resilience:** Normalizes file paths to Unicode `NFC` across macOS/iOS and Windows/Android/Linux, skips case-only duplicates (`Note.md` vs `note.md`), retries transient GitHub `5xx` errors, saves upload checkpoints every 10 files if your phone screen sleeps, and honors GitHub `Retry-After` rate limits.
 
 ### 3. Native Obsidian Dark & Light UI
-- Built strictly on Obsidian's native `body` theme tokens and `.setHeading()` setting groups, matching your active Dark, Light, or AMOLED mobile theme with `>= 48px` mobile touch targets and `prefers-reduced-motion` support.
-- Instant bidirectional detection via authoritative branch-ref checks (`HTTP 409/404`) and `no-cache` reads, so a note pushed from your phone pulls down on your laptop right away.
+- Scoped strictly to plugin containers (`.vr-modal`, `.vr-settings`, `.vr-statusbar-pill`) with `rgba()` fallbacks for iOS 15+, incremental $O(1)$ progress updates, `>= 48px` mobile touch targets, and `prefers-reduced-motion` support.
 
 ---
 
 ## Need Maximum Hardening? Try the Zero-Trust Edition
 
-For threat models where convenience features are unwanted attack surface, Vault Relay maintains a dedicated [**Zero-Trust Edition (`zero-trust` branch)**](https://github.com/alann5245-crypto/obsidian-vault-relay/tree/zero-trust) ([**Download `vault-relay-zero-trust.zip`**](https://github.com/alann5245-crypto/obsidian-vault-relay/releases/tag/3.3.1-zero-trust)):
+For threat models where convenience features are unwanted attack surface, Vault Relay maintains a dedicated [**Zero-Trust Edition (`zero-trust` branch)**](https://github.com/nqnhat369/obsidian-vault-relay/tree/zero-trust) ([**Download `vault-relay-zero-trust.zip`**](https://github.com/nqnhat369/obsidian-vault-relay/releases/tag/3.4.0-zero-trust)):
 
 - **Dual-Layer Outbound URL Firewall (`assertPinnedRepoUrl`):** Enforced at both the GitHub client and Obsidian's `requestUrl` transport so requests can only ever reach `https://api.github.com/repos/<owner>/<repo>`.
 - **Write-Only & Session-RAM Token Mode:** Clears pasted tokens from the DOM immediately (immune to screen-share leaks) and supports holding your fine-grained PAT purely in volatile RAM, wiped the instant Obsidian closes.
@@ -85,15 +85,15 @@ For threat models where convenience features are unwanted attack surface, Vault 
 1. In Obsidian, open **Settings → Community plugins → Browse**, search for **BRAT**, and click **Install** then **Enable**.
 2. Open **BRAT** settings → click **Add Beta plugin** → paste:
    ```text
-   alann5245-crypto/obsidian-vault-relay
+   nqnhat369/obsidian-vault-relay
    ```
-3. Keep **"Enable after installing the plugin"** checked and tap **Add Plugin**. BRAT creates `.obsidian/plugins/vault-relay/` automatically and keeps updates 1-click simple on Android, iOS, and Desktop.
+3. Keep **"Enable after installing the plugin"** checked and tap **Add Plugin**. BRAT creates `<configDir>/plugins/vault-relay/` automatically and keeps updates 1-click simple on Android, iOS, and Desktop.
 
-### Option 2: Manual `.zip` Install (`vault-relay-3.3.1.zip`)
+### Option 2: Manual `.zip` Install (`vault-relay-3.4.0.zip`)
 
-1. Download **`vault-relay-3.3.1.zip`** from the [Latest GitHub Release](https://github.com/alann5245-crypto/obsidian-vault-relay/releases/latest).
-2. Open your vault's `.obsidian/plugins/` folder *(enable **"Show hidden files"** in your file manager; if `plugins` does not exist yet, create a lowercase folder named `plugins`)*.
-3. Extract **`vault-relay-3.3.1.zip`** so `vault-relay/` sits directly inside `.obsidian/plugins/`:
+1. Download **`vault-relay-3.4.0.zip`** from the [Latest GitHub Release](https://github.com/nqnhat369/obsidian-vault-relay/releases/latest).
+2. Open your vault's `.obsidian/plugins/` folder *(or your custom `configDir/plugins/`; enable **"Show hidden files"** in your file manager)*.
+3. Extract **`vault-relay-3.4.0.zip`** so `vault-relay/` sits directly inside `plugins/`:
    ```text
    <Your Vault>/
    └── .obsidian/
@@ -109,9 +109,9 @@ For threat models where convenience features are unwanted attack surface, Vault 
 
 ## Quick Connect (20 Seconds)
 
-1. Click the **Vault Relay** ribbon icon in Obsidian. On the **Quick Token (Fastest)** tab, click **1A. Pre-filled 1-Click Token ↗** *(or **1B. Single-Repo Token ↗** and set **Contents = Read and write**)*.
-2. Paste your token → click **Connect GitHub** → choose your **Private Vault** repository from the dropdown *(need a blank private repo? Click **+ New Private Repo ↗** right inside the modal)*.
-3. On your phone or tablet, open `Settings → Vault Relay → Pair Mobile (QR)` on your laptop and scan the 60-second QR code.
+1. Click the **Vault Relay** ribbon icon in Obsidian. On the **Single-repo token** tab, click **Single-repo token ↗** and grant **Contents = Read and write** on **only 1 private repository** *(or use **Classic token (all repos) ↗** if you prefer classic tokens)*.
+2. Paste your token → click **Connect GitHub** → choose your **Private Vault** repository from the dropdown *(need a blank private repo? Click **New private repo ↗** right inside the modal)*.
+3. On your phone or tablet, open `Settings → Vault Relay → Pair mobile (QR)` on your laptop, scan the QR code, verify the repository name in the confirmation dialog, and tap **Confirm & pair**.
 
 ---
 
@@ -120,6 +120,7 @@ For threat models where convenience features are unwanted attack surface, Vault 
 - **Built for Markdown & text-first vaults (`< 10,000` files):** Ideal for notes, Canvas, Excalidraw, PDFs, and everyday images. Files over `15 MB` are skipped by default (adjustable up to `50 MB`); raw video libraries and multi-GB archives belong outside GitHub.
 - **Whole-note Active-Node Priority (not line-by-line Git merge):** When two devices edit the exact same note while offline, the syncing device's note wins cleanly and surfaces a 1-tap **Restore** button for the previous cloud version.
 - **Private GitHub HTTPS storage (not client-side E2EE):** Notes are transmitted over HTTPS and stored as standard Markdown inside your private GitHub repository so you can read and browse history on GitHub. Do not store unencrypted secrets if your threat model excludes GitHub private repository storage.
+- **Device-local `localStorage` credential boundary:** Tokens are stored via `app.saveLocalStorage` so they never touch vault files or sync to cloud folders, but `localStorage` is plaintext inside Obsidian's WebView and can be read by other installed community plugins. Always scope your token to **1 private repository** (`Contents: Read and write`), audit installed plugins, or use the [Zero-Trust Edition's Session-RAM-only mode](https://github.com/nqnhat369/obsidian-vault-relay/tree/zero-trust).
 - **Case-insensitive OS safety:** Two files in the same folder differing only by letter case (`Todo.md` and `todo.md`) are skipped with a clear notice until one copy is renamed, preventing silent overwrites across Windows, macOS, iOS, and Android.
 
 ---
@@ -127,13 +128,18 @@ For threat models where convenience features are unwanted attack surface, Vault 
 ## Frequently Asked Questions
 
 <details>
-<summary><strong>Where is my GitHub token stored? Can it accidentally sync into my vault?</strong></summary>
-<p>Your token is saved in Obsidian's isolated device-local storage on each device and is never written into vault Markdown files or plugin <code>data.json</code>. If you want zero disk persistence, the <a href="https://github.com/alann5245-crypto/obsidian-vault-relay/tree/zero-trust">Zero-Trust Edition</a> offers a Session-RAM-only mode that wipes the token when Obsidian closes.</p>
+<summary><strong>Where is my GitHub token stored? What is the exact security threat model?</strong></summary>
+<p>Your token is stored in Obsidian's device-local storage (<code>app.saveLocalStorage</code>) on each device — never inside vault Markdown files or plugin <code>data.json</code>. However, because Obsidian's WebView stores <code>localStorage</code> in plaintext and shares the renderer context across enabled community plugins, another untrusted plugin on the same device could read <code>localStorage</code>. Mitigate this by using a <strong>Fine-Grained Single-Repo PAT</strong> scoped strictly to your 1 vault repository, or use the <a href="https://github.com/nqnhat369/obsidian-vault-relay/tree/zero-trust">Zero-Trust Edition</a> in <strong>Session-RAM-only</strong> mode (which never writes the token to disk or <code>localStorage</code> and wipes it when Obsidian closes).</p>
+</details>
+
+<details>
+<summary><strong>Does the 60-second QR timer revoke the token inside the QR code?</strong></summary>
+<p>No — the 60-second timer hides the QR code from your screen to prevent casual shoulder-surfing, while the underlying GitHub token remains valid until it expires or is revoked on GitHub. Never screenshot or share a pairing QR code, and always verify the repository slug shown in the confirmation prompt before clicking <strong>Confirm &amp; pair</strong>.</p>
 </details>
 
 <details>
 <summary><strong>What happens if my phone screen turns off during the first upload of a large vault?</strong></summary>
-<p>Vault Relay paces initial uploads, saves progress checkpoints every 10 files, and respects GitHub <code>Retry-After</code> headers. Tap <strong>Sync Now</strong> when you reopen Obsidian to resume where it paused.</p>
+<p>Vault Relay paces initial uploads, saves progress checkpoints every 10 files, and respects GitHub <code>Retry-After</code> headers. Tap <strong>Sync now</strong> when you reopen Obsidian to resume where it paused.</p>
 </details>
 
 <details>
@@ -147,6 +153,7 @@ For threat models where convenience features are unwanted attack surface, Vault 
 
 ```bash
 npm install
+npm run lint
 npm test
 npm run build
 ```

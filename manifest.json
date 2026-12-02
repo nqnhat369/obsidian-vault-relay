@@ -1,10 +1,10 @@
 {
   "id": "vault-relay",
   "name": "Vault Relay",
-  "version": "3.3.1",
+  "version": "3.4.0",
   "minAppVersion": "1.5.0",
-  "description": "Zero-.git Obsidian to private GitHub sync. 20s Quick Token or self-owned OAuth Device Flow, pure native Dark/Light UI, QR pairing, public-repo lock, and 1-tap restore.",
-  "author": "alann5245-crypto",
-  "authorUrl": "https://github.com/alann5245-crypto",
+  "description": "Sync notes across mobile and desktop through a private GitHub repository without a local .git folder.",
+  "author": "nqnhat369",
+  "authorUrl": "https://github.com/nqnhat369",
   "isDesktopOnly": false
 }

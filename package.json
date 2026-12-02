@@ -1,18 +1,22 @@
 {
   "name": "vault-relay",
-  "version": "3.3.1",
-  "description": "Zero-.git Obsidian to private GitHub sync plugin with self-owned GitHub App Device Flow, public-repo safety gate, and QR pairing.",
+  "version": "3.4.0",
+  "description": "Sync notes across mobile and desktop through a private GitHub repository without a local .git folder.",
   "private": true,
   "type": "module",
   "scripts": {
     "dev": "node esbuild.config.mjs",
+    "lint": "eslint . --max-warnings 0",
     "build": "tsc --noEmit && node esbuild.config.mjs production",
-    "test": "node --experimental-strip-types --test tests/*.test.ts"
+    "test": "node --import ./tests/obsidian-mock.mjs --experimental-strip-types --test tests/*.test.ts"
   },
   "devDependencies": {
     "@types/node": "^22.0.0",
     "esbuild": "^0.25.0",
+    "eslint": "^9.39.5",
+    "eslint-plugin-obsidianmd": "^0.6.0",
     "obsidian": "^1.8.7",
-    "typescript": "^5.7.0"
+    "typescript": "^5.7.0",
+    "typescript-eslint": "^8.74.0"
   }
 }

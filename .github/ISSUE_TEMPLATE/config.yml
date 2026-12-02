@@ -1,5 +1,5 @@
 blank_issues_enabled: false
 contact_links:
   - name: Scope & Limitations (Read Before Opening an Issue)
-    url: https://github.com/alann5245-crypto/obsidian-vault-relay#limitations--intended-scope
+    url: https://github.com/nqnhat369/obsidian-vault-relay#intended-scope--honest-limitations
     about: Check file-size caps (<= 50 MB), Active-Node Priority behavior, and maintenance boundaries.

@@ -1,4 +1,4 @@
-import { base64ToBytes, bytesToBase64, bytesToUtf8, utf8ToBytes } from "./crypto-git.ts";
+import { base64ToBytes, bytesToBase64, bytesToUtf8, parseRepoSlug, utf8ToBytes } from "./crypto-git.ts";
 import type { AuthMethod } from "./types.ts";
 
 export interface PairingPayload {
@@ -13,11 +13,65 @@ export interface PairingPayload {
   tokenExpiresAt?: number | null;
 }
 
+export type PairingValidationResult =
+  | {
+      ok: true;
+      normalized: PairingPayload;
+      replacesExistingRepo: boolean;
+      previousRepo: string;
+    }
+  | { ok: false; error: string };
+
+/**
+ * Validates and normalizes an incoming pairing payload before user confirmation or persistence.
+ */
+export function validatePairingPayload(
+  payload: PairingPayload | null | undefined,
+  existingRepo = ""
+): PairingValidationResult {
+  if (!payload || typeof payload.pat !== "string" || !payload.pat.trim()) {
+    return { ok: false, error: "Pairing code is missing a valid access token." };
+  }
+  const parsedSlug = parseRepoSlug(payload.repo || "");
+  if (!parsedSlug) {
+    return { ok: false, error: "Pairing code contains an invalid repository name." };
+  }
+  const cleanBranch = (payload.branch || "").trim() || "main";
+  if (cleanBranch.includes("..") || /\s/.test(cleanBranch)) {
+    return { ok: false, error: "Pairing code contains an invalid branch name." };
+  }
+  const prevSlug = parseRepoSlug(existingRepo)?.normalized ?? existingRepo.trim();
+  const replacesExistingRepo = Boolean(prevSlug && prevSlug !== parsedSlug.normalized);
+
+  return {
+    ok: true,
+    normalized: {
+      repo: parsedSlug.normalized,
+      branch: cleanBranch,
+      customBranchLocked: Boolean(payload.customBranchLocked),
+      authMethod: payload.authMethod === "manual-pat" ? "manual-pat" : "oauth-device",
+      oauthClientId: (payload.oauthClientId || "").trim(),
+      githubAppSlug: (payload.githubAppSlug || "").trim(),
+      pat: payload.pat.trim(),
+      refreshToken: (payload.refreshToken || "").trim() || undefined,
+      tokenExpiresAt:
+        typeof payload.tokenExpiresAt === "number" && Number.isFinite(payload.tokenExpiresAt)
+          ? payload.tokenExpiresAt
+          : null
+    },
+    replacesExistingRepo,
+    previousRepo: prevSlug
+  };
+}
+
 /**
  * Encodes pairing credentials into an Obsidian protocol URI:
  * obsidian://vault-relay-pair?d=<base64url>
  */
-export function encodePairingUri(payload: PairingPayload): string {
+export const ENCRYPTED_PAIRING_TTL_MS = 15 * 60_000;
+const PBKDF2_ITERATIONS = 100_000;
+
+function serializePayloadRecord(payload: PairingPayload, expiresAtMs?: number): Record<string, unknown> {
   const rawObj: Record<string, unknown> = {
     r: payload.repo,
     b: payload.branch,
@@ -33,12 +87,178 @@ export function encodePairingUri(payload: PairingPayload): string {
   if (typeof payload.tokenExpiresAt === "number" && payload.tokenExpiresAt > 0) {
     rawObj.te = payload.tokenExpiresAt;
   }
-  const compact = JSON.stringify(rawObj);
-  const b64url = bytesToBase64(utf8ToBytes(compact))
+  if (typeof expiresAtMs === "number") {
+    rawObj.exp = expiresAtMs;
+  }
+  return rawObj;
+}
+
+function parsePayloadRecord(json: Record<string, unknown>): PairingPayload | null {
+  const repo = typeof json.r === "string" ? json.r.trim() : "";
+  const pat = typeof json.t === "string" ? json.t.trim() : "";
+  if (!repo || !pat) {
+    return null;
+  }
+  const rawBranch = typeof json.b === "string" ? json.b.trim() : "";
+  return {
+    repo,
+    branch: rawBranch || "main",
+    customBranchLocked: Boolean(json.l),
+    authMethod: json.m === "manual-pat" ? "manual-pat" : "oauth-device",
+    oauthClientId: typeof json.c === "string" ? json.c : "",
+    githubAppSlug: typeof json.s === "string" ? json.s : "",
+    pat,
+    refreshToken: typeof json.rt === "string" ? json.rt.trim() : "",
+    tokenExpiresAt: typeof json.te === "number" ? json.te : null
+  };
+}
+
+function toBase64Url(bytes: Uint8Array): string {
+  return bytesToBase64(bytes)
     .replace(/\+/g, "-")
     .replace(/\//g, "_")
     .replace(/=+$/g, "");
-  return `obsidian://vault-relay-pair?d=${b64url}`;
+}
+
+function fromBase64Url(b64url: string): Uint8Array {
+  let stdB64 = b64url.replace(/-/g, "+").replace(/_/g, "/");
+  while (stdB64.length % 4 !== 0) stdB64 += "=";
+  return base64ToBytes(stdB64);
+}
+
+async function derivePinAesKey(pin: string, salt: Uint8Array): Promise<CryptoKey> {
+  const keyMaterial = await window.crypto.subtle.importKey(
+    "raw",
+    utf8ToBytes(pin.trim()) as BufferSource,
+    "PBKDF2",
+    false,
+    ["deriveKey"]
+  );
+  return window.crypto.subtle.deriveKey(
+    {
+      name: "PBKDF2",
+      salt: salt as BufferSource,
+      iterations: PBKDF2_ITERATIONS,
+      hash: "SHA-256"
+    },
+    keyMaterial,
+    { name: "AES-GCM", length: 256 },
+    false,
+    ["encrypt", "decrypt"]
+  );
+}
+
+export function encodePairingUri(payload: PairingPayload): string {
+  const compact = JSON.stringify(serializePayloadRecord(payload));
+  return `obsidian://vault-relay-pair?d=${toBase64Url(utf8ToBytes(compact))}`;
+}
+
+/**
+ * Encrypts pairing credentials with PBKDF2-SHA256 + AES-256-GCM and a 15-minute authenticated expiry:
+ * obsidian://vault-relay-pair?e=<base64url(salt12 || iv12 || ciphertext+tag)>
+ */
+export async function encodeEncryptedPairingUri(
+  payload: PairingPayload,
+  pin: string,
+  nowMs = Date.now()
+): Promise<string> {
+  const cleanPin = pin.trim();
+  if (cleanPin.length < 4) {
+    throw new Error("Enter a PIN or passphrase of at least 4 characters.");
+  }
+  const salt = window.crypto.getRandomValues(new Uint8Array(12));
+  const iv = window.crypto.getRandomValues(new Uint8Array(12));
+  const aesKey = await derivePinAesKey(cleanPin, salt);
+  const plaintext = utf8ToBytes(
+    JSON.stringify(serializePayloadRecord(payload, nowMs + ENCRYPTED_PAIRING_TTL_MS))
+  );
+  const cipherBuf = await window.crypto.subtle.encrypt(
+    { name: "AES-GCM", iv: iv as BufferSource },
+    aesKey,
+    plaintext as BufferSource
+  );
+  const cipherBytes = new Uint8Array(cipherBuf);
+  const packed = new Uint8Array(24 + cipherBytes.byteLength);
+  packed.set(salt, 0);
+  packed.set(iv, 12);
+  packed.set(cipherBytes, 24);
+  return `obsidian://vault-relay-pair?e=${toBase64Url(packed)}`;
+}
+
+export function isEncryptedPairingInput(raw: string): boolean {
+  const trimmed = raw.trim();
+  if (!trimmed) return false;
+  if (trimmed.startsWith("obsidian://")) {
+    try {
+      return Boolean(new URL(trimmed).searchParams.get("e"));
+    } catch {
+      return trimmed.includes("e=");
+    }
+  }
+  return false;
+}
+
+export async function decodeEncryptedPairingInput(
+  raw: string,
+  pin: string,
+  nowMs = Date.now()
+): Promise<PairingPayload> {
+  const cleanPin = pin.trim();
+  if (!cleanPin) {
+    throw new Error("Enter the pairing PIN to unlock.");
+  }
+  let token = raw.trim();
+  if (token.startsWith("obsidian://")) {
+    try {
+      token = new URL(token).searchParams.get("e") || "";
+    } catch {
+      const idx = token.indexOf("e=");
+      token = idx >= 0 ? token.slice(idx + 2).split("&")[0] : "";
+    }
+  }
+  if (!token) {
+    throw new Error("Invalid encrypted pairing link.");
+  }
+
+  let packed: Uint8Array;
+  try {
+    packed = fromBase64Url(token);
+  } catch {
+    throw new Error("Invalid encrypted pairing link.");
+  }
+  if (packed.byteLength < 40) {
+    throw new Error("Invalid encrypted pairing link.");
+  }
+
+  const salt = packed.subarray(0, 12);
+  const iv = packed.subarray(12, 24);
+  const cipherBytes = packed.subarray(24);
+  const aesKey = await derivePinAesKey(cleanPin, salt);
+
+  let plainBuf: ArrayBuffer;
+  try {
+    plainBuf = await window.crypto.subtle.decrypt(
+      { name: "AES-GCM", iv: iv as BufferSource },
+      aesKey,
+      cipherBytes as BufferSource
+    );
+  } catch {
+    throw new Error("Incorrect PIN or tampered pairing code.");
+  }
+
+  const rawJson: unknown = JSON.parse(bytesToUtf8(new Uint8Array(plainBuf)));
+  if (typeof rawJson !== "object" || rawJson === null || Array.isArray(rawJson)) {
+    throw new Error("Malformed pairing payload.");
+  }
+  const json = rawJson as Record<string, unknown>;
+  if (typeof json.exp === "number" && nowMs > json.exp) {
+    throw new Error("Encrypted pairing code has expired (15-minute limit). Generate a fresh QR code.");
+  }
+  const parsed = parsePayloadRecord(json);
+  if (!parsed) {
+    throw new Error("Malformed pairing payload.");
+  }
+  return parsed;
 }
 
 /**
@@ -46,7 +266,7 @@ export function encodePairingUri(payload: PairingPayload): string {
  */
 export function decodePairingInput(raw: string): PairingPayload | null {
   let token = raw.trim();
-  if (!token) return null;
+  if (!token || isEncryptedPairingInput(token)) return null;
 
   if (token.startsWith("obsidian://")) {
     try {
@@ -60,23 +280,11 @@ export function decodePairingInput(raw: string): PairingPayload | null {
 
   if (!token) return null;
   try {
-    let stdB64 = token.replace(/-/g, "+").replace(/_/g, "/");
-    while (stdB64.length % 4 !== 0) stdB64 += "=";
-    const json = JSON.parse(bytesToUtf8(base64ToBytes(stdB64)));
-    if (!json || typeof json.r !== "string" || typeof json.t !== "string" || !json.t.trim()) {
+    const rawJson: unknown = JSON.parse(bytesToUtf8(fromBase64Url(token)));
+    if (typeof rawJson !== "object" || rawJson === null || Array.isArray(rawJson)) {
       return null;
     }
-    return {
-      repo: json.r.trim(),
-      branch: typeof json.b === "string" && json.b.trim() ? json.b.trim() : "main",
-      customBranchLocked: Boolean(json.l),
-      authMethod: json.m === "manual-pat" ? "manual-pat" : "oauth-device",
-      oauthClientId: typeof json.c === "string" ? json.c : "",
-      githubAppSlug: typeof json.s === "string" ? json.s : "",
-      pat: json.t.trim(),
-      refreshToken: typeof json.rt === "string" ? json.rt.trim() : "",
-      tokenExpiresAt: typeof json.te === "number" ? json.te : null
-    };
+    return parsePayloadRecord(rawJson as Record<string, unknown>);
   } catch {
     return null;
   }
@@ -245,8 +453,8 @@ export function generateQrSvg(text: string, pixelSize = 216): string {
 
   // Matrix construction
   const size = version * 4 + 17;
-  const modules: boolean[][] = Array.from({ length: size }, () => Array(size).fill(false));
-  const isFunc: boolean[][] = Array.from({ length: size }, () => Array(size).fill(false));
+  const modules: boolean[][] = Array.from({ length: size }, () => new Array<boolean>(size).fill(false));
+  const isFunc: boolean[][] = Array.from({ length: size }, () => new Array<boolean>(size).fill(false));
 
   const setFunc = (r: number, c: number, dark: boolean) => {
     if (r >= 0 && r < size && c >= 0 && c < size) {
