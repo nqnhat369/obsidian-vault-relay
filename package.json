@@ -1,6 +1,6 @@
 {
   "name": "vault-relay",
-  "version": "3.4.0-zero-trust",
+  "version": "3.5.1-zero-trust",
   "description": "Hardened single-repo edition: outbound URL firewall, write-only and session-RAM token armor, zero OAuth or URI handlers.",
   "private": true,
   "type": "module",

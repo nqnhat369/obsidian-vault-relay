@@ -235,6 +235,29 @@ export class VaultRelaySettingTab extends PluginSettingTab {
           })
       );
 
+    new Setting(root)
+      .setName("Conflict resolution")
+      .setDesc("How to handle notes edited on two devices before syncing (backups are kept in .vault-relay/conflicts)")
+      .addDropdown((drop) =>
+        drop
+          .addOption("smart-merge", "Smart merge & backup (recommended)")
+          .addOption("ask", "Ask before replacing")
+          .addOption("prefer-local", "Always keep this device (backup cloud)")
+          .addOption("prefer-cloud", "Always use cloud (backup local)")
+          .setValue(this.plugin.dataState.conflictMode)
+          .onChange(async (val) => {
+            if (
+              val === "smart-merge" ||
+              val === "ask" ||
+              val === "prefer-local" ||
+              val === "prefer-cloud"
+            ) {
+              this.plugin.dataState.conflictMode = val;
+              await this.plugin.persistVaultData();
+            }
+          })
+      );
+
     if (this.plugin.deviceConfig.triggerMode === "smart-auto") {
       new Setting(root).setName("Sync on app open or focus").addToggle((tog) =>
         tog.setValue(this.plugin.deviceConfig.autoPullOnOpen).onChange((val) => {

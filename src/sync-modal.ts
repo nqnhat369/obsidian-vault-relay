@@ -1,8 +1,11 @@
 import { App, Modal, Notice, Platform, setIcon } from "obsidian";
 import { parseRepoSlug } from "./crypto-git.ts";
 import type {
+  ConflictAction,
+  ConflictRecord,
   DeviceLocalConfig,
   FirstSyncStrategy,
+  MassConflictStrategy,
   OverwriteRecord,
   SyncFileChange,
   SyncSnapshot,
@@ -25,8 +28,14 @@ export interface SyncPulseModalHost {
   wipeToken(): void;
   getSnapshot(): SyncSnapshot;
   getRecentOverwrites(): OverwriteRecord[];
+  getConflictQueue(): ConflictRecord[];
   openPluginSettings(): void;
-  triggerSyncFromModal(firstSyncStrategy?: FirstSyncStrategy): Promise<void>;
+  triggerSyncFromModal(
+    firstSyncStrategy?: FirstSyncStrategy,
+    massConflictStrategy?: MassConflictStrategy
+  ): Promise<void>;
+  handleResolveConflict(conflictId: string, action: ConflictAction): Promise<void>;
+  handleBulkResolveConflicts(action: ConflictAction): Promise<void>;
   handleUndoOverwrite(overwriteId: string): Promise<void>;
   dismissOverwrite(overwriteId: string): Promise<void>;
   subscribeModal(listener: () => void): () => void;
@@ -56,6 +65,7 @@ export class SyncPulseModal extends Modal {
   private userPinnedOpen = false;
   private scheduledFinishTs: number | null = null;
   private busyUndoId: string | null = null;
+  private busyBulkAction = false;
 
   private draftRepo = "";
   private draftPat = "";
@@ -112,12 +122,14 @@ export class SyncPulseModal extends Modal {
   private maybeScheduleAutoClose(): void {
     if (!this.autoStart || this.userPinnedOpen) return;
     const snap = this.host.getSnapshot();
+    const actionableConflicts = snap.conflicts.filter((c) => c.status !== "auto-merged");
 
     if (
       !snap.running &&
       snap.stage === "done" &&
       snap.finishedAt !== null &&
       snap.overwrites.length === 0 &&
+      actionableConflicts.length === 0 &&
       snap.skippedLargePaths.length === 0 &&
       snap.caseCollisionPaths.length === 0 &&
       this.scheduledFinishTs !== snap.finishedAt
@@ -135,7 +147,8 @@ export class SyncPulseModal extends Modal {
 
   private computeActiveSyncSignature(
     snap: SyncSnapshot,
-    overwrites: OverwriteRecord[]
+    overwrites: OverwriteRecord[],
+    conflicts: ConflictRecord[]
   ): string {
     const showAutoClose = this.autoCloseTimer !== null && !this.userPinnedOpen && !snap.running;
     return [
@@ -145,21 +158,38 @@ export class SyncPulseModal extends Modal {
       snap.caseCollisionPaths.join("|"),
       snap.skippedLargePaths.join("|"),
       overwrites.map((o) => `${o.id}:${this.busyUndoId === o.id ? "1" : "0"}`).join("|"),
+      conflicts.map((c) => `${c.id}:${c.status}:${this.busyUndoId === c.id ? "1" : "0"}`).join("|"),
+      this.busyBulkAction ? "1" : "0",
       showAutoClose ? "1" : "0"
     ].join("::");
   }
 
   private appendChangeRow(listEl: HTMLElement, ch: SyncFileChange): void {
     const row = listEl.createDiv({ cls: "vr-file-row" });
-    const sym = ch.kind === "pull" ? "↓" : ch.kind === "push" ? "↑" : "−";
+    const sym =
+      ch.kind === "pull"
+        ? "↓"
+        : ch.kind === "push"
+          ? "↑"
+          : ch.kind === "merge"
+            ? "⇄"
+            : "−";
     const badgeCls =
-      ch.kind === "pull" ? "is-pull" : ch.kind === "push" ? "is-push" : "is-del";
+      ch.kind === "pull"
+        ? "is-pull"
+        : ch.kind === "push"
+          ? "is-push"
+          : ch.kind === "merge"
+            ? "is-merge"
+            : "is-del";
     row.createSpan({ cls: `vr-file-badge ${badgeCls}`, text: sym });
     row.createSpan({ cls: "vr-file-path", text: ch.path });
     if (ch.kind === "trash") {
       row.createSpan({ cls: "vr-file-note", text: "in Trash" });
     } else if (ch.kind === "delete-remote") {
       row.createSpan({ cls: "vr-file-note", text: "removed" });
+    } else if (ch.kind === "merge") {
+      row.createSpan({ cls: "vr-file-note", text: "merged" });
     }
   }
 
@@ -205,14 +235,19 @@ export class SyncPulseModal extends Modal {
   private render(): void {
     const snap = this.host.getSnapshot();
     const overwrites = this.host.getRecentOverwrites();
+    const conflicts = this.host.getConflictQueue();
     const device = this.host.getDeviceConfig();
     const hasToken = this.host.hasToken();
     const configured = this.host.isConfigured();
     const pubBlocked = snap.publicRepoBlocked || this.host.isPublicRepoBlocked();
 
-    const isNormalSyncView = configured && !pubBlocked && snap.stage !== "first-sync-choice";
+    const isNormalSyncView =
+      configured &&
+      !pubBlocked &&
+      snap.stage !== "first-sync-choice" &&
+      snap.stage !== "mass-conflict-choice";
     if (isNormalSyncView && this.activeSyncDom) {
-      const nextSig = this.computeActiveSyncSignature(snap, overwrites);
+      const nextSig = this.computeActiveSyncSignature(snap, overwrites, conflicts);
       if (this.activeSyncDom.signature === nextSig) {
         this.updateActiveSyncInPlace(this.activeSyncDom, snap);
         return;
@@ -432,6 +467,64 @@ export class SyncPulseModal extends Modal {
       return;
     }
 
+    // ─── Tier 4: Mass-Overwrite Safety Gate (>= 5 simultaneous conflicts) ───
+    if (snap.stage === "mass-conflict-choice") {
+      this.userPinnedOpen = true;
+      this.cancelAutoClose();
+
+      const gate = root.createDiv({ cls: "vr-advisory" });
+      const gIcon = gate.createSpan({ cls: "vr-adv-icon", attr: { "aria-hidden": "true" } });
+      setIcon(gIcon, "shield-alert");
+      const gBody = gate.createDiv();
+      gBody.createDiv({
+        cls: "vr-status-row",
+        text: `Safety pause (${snap.massConflictPaths.length} notes edited on both sides)`
+      });
+      gBody.createDiv({
+        text: "Another device updated several notes since your last sync. Choose how to resolve them (all replaced versions are backed up in .vault-relay/conflicts):"
+      });
+
+      const sampleList = root.createDiv({ cls: "vr-file-list" });
+      for (const p of snap.massConflictPaths.slice(0, 6)) {
+        const row = sampleList.createDiv({ cls: "vr-file-row" });
+        row.createSpan({ cls: "vr-file-badge is-merge", text: "⇄" });
+        row.createSpan({ cls: "vr-file-path", text: p });
+      }
+      if (snap.massConflictPaths.length > 6) {
+        const more = sampleList.createDiv({ cls: "vr-file-row" });
+        more.createSpan({
+          cls: "vr-file-note",
+          text: `…and ${snap.massConflictPaths.length - 6} more`
+        });
+      }
+
+      const footer = root.createDiv({ cls: "vr-footer" });
+      const mergeBtn = footer.createEl("button", {
+        cls: "vr-btn vr-btn-accent vr-btn-main",
+        text: "Smart merge & backup"
+      });
+      mergeBtn.addEventListener("click", () => {
+        void this.host.triggerSyncFromModal(undefined, "smart-merge");
+      });
+
+      const cloudBtn = footer.createEl("button", {
+        cls: "vr-btn vr-btn-main",
+        text: "Use cloud for all"
+      });
+      cloudBtn.addEventListener("click", () => {
+        void this.host.triggerSyncFromModal(undefined, "prefer-cloud");
+      });
+
+      const localBtn = footer.createEl("button", {
+        cls: "vr-btn vr-btn-main",
+        text: "Push this device for all"
+      });
+      localBtn.addEventListener("click", () => {
+        void this.host.triggerSyncFromModal(undefined, "prefer-local");
+      });
+      return;
+    }
+
     // ─── 2. Plain-English 3-Stage Track (Check · Sync · Saved) ───
     const stageCls =
       snap.stage === "error" ? " is-error" : snap.stage === "offline" ? " is-offline" : "";
@@ -502,15 +595,105 @@ export class SyncPulseModal extends Modal {
       }
     }
 
-    // ─── 4. Restore Bar (Zero External Browser Calls) ───
-    if (overwrites.length > 0) {
+    // ─── 4. Unified Conflict & Restore Section (Zero External Browser Calls) ───
+    const actionableConflicts = conflicts.filter((c) => c.status !== "auto-merged");
+    const autoMergedConflicts = conflicts.filter((c) => c.status === "auto-merged");
+    const conflictPathSet = new Set(actionableConflicts.map((c) => c.path));
+    const legacyOverwrites = overwrites.filter((o) => !conflictPathSet.has(o.path));
+
+    if (actionableConflicts.length > 0 || legacyOverwrites.length > 0) {
+      const totalCount = actionableConflicts.length + legacyOverwrites.length;
       const owWrap = root.createDiv({ cls: "vr-overwrite-list" });
       owWrap.createDiv({
         cls: "vr-overwrite-label",
-        text: `Replaced ${overwrites.length} newer cloud note${overwrites.length > 1 ? "s" : ""}`
+        text: `${totalCount} conflict${totalCount > 1 ? "s" : ""} backed up (tap a version or keep both)`
       });
 
-      for (const rec of overwrites) {
+      if (actionableConflicts.length > 1) {
+        const bulkBar = owWrap.createDiv({ cls: "vr-bulk-bar" });
+        const keepLocalAllBtn = bulkBar.createEl("button", {
+          cls: "vr-btn vr-btn-sm",
+          text: this.busyBulkAction ? "..." : "Keep local all"
+        });
+        keepLocalAllBtn.disabled = this.busyBulkAction || snap.running;
+        keepLocalAllBtn.addEventListener("click", () => {
+          void this.handleBulkResolve("keep-local");
+        });
+
+        const useCloudAllBtn = bulkBar.createEl("button", {
+          cls: "vr-btn vr-btn-sm vr-btn-accent",
+          text: this.busyBulkAction ? "..." : "Use cloud all"
+        });
+        useCloudAllBtn.disabled = this.busyBulkAction || snap.running;
+        useCloudAllBtn.addEventListener("click", () => {
+          void this.handleBulkResolve("use-cloud");
+        });
+
+        const keepBothAllBtn = bulkBar.createEl("button", {
+          cls: "vr-btn vr-btn-sm",
+          text: this.busyBulkAction ? "..." : "Keep both all"
+        });
+        keepBothAllBtn.disabled = this.busyBulkAction || snap.running;
+        keepBothAllBtn.addEventListener("click", () => {
+          void this.handleBulkResolve("keep-both");
+        });
+      }
+
+      for (const rec of actionableConflicts) {
+        const row = owWrap.createDiv({ cls: "vr-overwrite-row" });
+        const head = row.createDiv({ cls: "vr-conflict-head" });
+        head.createSpan({
+          cls: "vr-overwrite-name",
+          text: rec.reason === "delete-vs-modify" ? `− ${rec.path}` : rec.path
+        });
+        head.createSpan({
+          cls: "vr-conflict-meta",
+          text: this.describeConflictRecord(rec)
+        });
+
+        const btns = row.createDiv({ cls: "vr-overwrite-btns" });
+        const isBusy = this.busyUndoId === rec.id || this.busyBulkAction;
+
+        const localBtn = btns.createEl("button", {
+          cls: "vr-btn vr-btn-sm",
+          text: isBusy ? "..." : "Keep local"
+        });
+        localBtn.disabled = isBusy || snap.running;
+        localBtn.addEventListener("click", () => {
+          void this.handleResolve(rec.id, "keep-local");
+        });
+
+        const cloudBtn = btns.createEl("button", {
+          cls: "vr-btn vr-btn-sm vr-btn-accent",
+          text: isBusy ? "..." : "Use cloud"
+        });
+        cloudBtn.disabled = isBusy || snap.running;
+        cloudBtn.addEventListener("click", () => {
+          void this.handleResolve(rec.id, "use-cloud");
+        });
+
+        const bothBtn = btns.createEl("button", {
+          cls: "vr-btn vr-btn-sm",
+          text: isBusy ? "..." : "Keep both"
+        });
+        bothBtn.disabled = isBusy || snap.running;
+        bothBtn.addEventListener("click", () => {
+          void this.handleResolve(rec.id, "keep-both");
+        });
+
+        const dismissBtn = btns.createEl("button", {
+          cls: "vr-btn vr-btn-sm",
+          text: "×",
+          attr: { "aria-label": "Dismiss" }
+        });
+        dismissBtn.addEventListener("click", () => {
+          this.userPinnedOpen = true;
+          this.cancelAutoClose();
+          void this.host.handleResolveConflict(rec.id, "dismiss");
+        });
+      }
+
+      for (const rec of legacyOverwrites) {
         const row = owWrap.createDiv({ cls: "vr-overwrite-row" });
         row.createSpan({
           cls: "vr-overwrite-name",
@@ -542,6 +725,47 @@ export class SyncPulseModal extends Modal {
       }
     }
 
+    // ─── Collapsible 1-Tap Undo for Clean Auto-Merged Notes ───
+    if (autoMergedConflicts.length > 0) {
+      const details = root.createEl("details", { cls: "vr-details vr-merge-undo" });
+      details.createEl("summary", {
+        text: `Auto-merged ${autoMergedConflicts.length} note${autoMergedConflicts.length > 1 ? "s" : ""} (undo available)`
+      });
+      for (const rec of autoMergedConflicts) {
+        const row = details.createDiv({ cls: "vr-overwrite-row" });
+        row.createSpan({ cls: "vr-overwrite-name", text: rec.path });
+        const btns = row.createDiv({ cls: "vr-overwrite-btns" });
+        const isBusy = this.busyUndoId === rec.id;
+
+        const localBtn = btns.createEl("button", {
+          cls: "vr-btn vr-btn-sm",
+          text: isBusy ? "..." : "Use local"
+        });
+        localBtn.disabled = isBusy || snap.running;
+        localBtn.addEventListener("click", () => {
+          void this.handleResolve(rec.id, "keep-local");
+        });
+
+        const cloudBtn = btns.createEl("button", {
+          cls: "vr-btn vr-btn-sm",
+          text: isBusy ? "..." : "Use cloud"
+        });
+        cloudBtn.disabled = isBusy || snap.running;
+        cloudBtn.addEventListener("click", () => {
+          void this.handleResolve(rec.id, "use-cloud");
+        });
+
+        const dismissBtn = btns.createEl("button", {
+          cls: "vr-btn vr-btn-sm",
+          text: "×",
+          attr: { "aria-label": "Dismiss" }
+        });
+        dismissBtn.addEventListener("click", () => {
+          void this.host.handleResolveConflict(rec.id, "dismiss");
+        });
+      }
+    }
+
     if (this.autoCloseTimer !== null && !this.userPinnedOpen && !snap.running) {
       const hint = root.createDiv({ cls: "vr-autoclose-hint" });
       hint.createSpan({ text: "Closing..." });
@@ -566,7 +790,7 @@ export class SyncPulseModal extends Modal {
     });
 
     this.activeSyncDom = {
-      signature: this.computeActiveSyncSignature(snap, overwrites),
+      signature: this.computeActiveSyncSignature(snap, overwrites, conflicts),
       linkIconEl: linkIcon,
       stageBoxEl: stageBox,
       stageStepEls: [step1, step2, step3],
@@ -578,6 +802,29 @@ export class SyncPulseModal extends Modal {
       renderedChangesCount: snap.changes.length,
       syncBtnEl: syncBtn
     };
+  }
+
+  private describeConflictRecord(rec: ConflictRecord): string {
+    const statusLabel =
+      rec.status === "pending-choice"
+        ? "Paused — choose version"
+        : rec.winner === "cloud"
+          ? "Using cloud (local backed up)"
+          : "Using local (cloud backed up)";
+    switch (rec.reason) {
+      case "overlapping-edit":
+        return `${statusLabel} • overlapping lines`;
+      case "yaml-invalid":
+        return `${statusLabel} • frontmatter check`;
+      case "non-markdown":
+        return `${statusLabel} • binary or structured file`;
+      case "delete-vs-modify":
+        return `${statusLabel} • deleted locally, edited on cloud`;
+      case "missing-base":
+        return `${statusLabel} • base version unavailable`;
+      default:
+        return statusLabel;
+    }
   }
 
   private async handleArmAndSync(hasToken: boolean, patInput: HTMLInputElement | null): Promise<void> {
@@ -597,6 +844,32 @@ export class SyncPulseModal extends Modal {
     }
     await this.host.configureManualCredentials(slug.normalized, secretToArm, this.draftPersistence);
     void this.host.triggerSyncFromModal();
+  }
+
+  private async handleResolve(conflictId: string, action: ConflictAction): Promise<void> {
+    this.userPinnedOpen = true;
+    this.cancelAutoClose();
+    this.busyUndoId = conflictId;
+    this.render();
+    try {
+      await this.host.handleResolveConflict(conflictId, action);
+    } finally {
+      this.busyUndoId = null;
+      this.render();
+    }
+  }
+
+  private async handleBulkResolve(action: ConflictAction): Promise<void> {
+    this.userPinnedOpen = true;
+    this.cancelAutoClose();
+    this.busyBulkAction = true;
+    this.render();
+    try {
+      await this.host.handleBulkResolveConflicts(action);
+    } finally {
+      this.busyBulkAction = false;
+      this.render();
+    }
   }
 
   private async handleUndo(overwriteId: string): Promise<void> {

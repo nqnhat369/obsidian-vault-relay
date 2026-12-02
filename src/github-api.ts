@@ -26,6 +26,7 @@ export type RelayErrorKind =
   | "public-repo-blocked"
   | "untrusted-url"
   | "first-sync-gate"
+  | "mass-conflict-gate"
   | "stale-blob"
   | "non-fast-forward"
   | "tree-truncated"
