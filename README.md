@@ -9,7 +9,7 @@ Connect a private GitHub repo with a single-repo fine-grained token, pair your p
 [![License: MIT](https://img.shields.io/badge/license-MIT-14b8a6)](LICENSE)
 [![Zero Backend](https://img.shields.io/badge/architecture-100%25%20local%20to%20GitHub-334155)](#2-five-built-in-data--secret-guardrails)
 
-[**Install via BRAT (60s)**](#option-1-install-via-brat-recommended-on-mobile--desktop) · [**Download v3.4.1 (.zip)**](https://github.com/nqnhat369/obsidian-vault-relay/releases/latest) · [**Live Website & Comparison Guide**](https://nqnhat369.github.io/obsidian-vault-relay/) ([**Tiếng Việt**](https://nqnhat369.github.io/obsidian-vault-relay/vi/)) · [**Zero-Trust Edition (`zero-trust` branch)**](https://github.com/nqnhat369/obsidian-vault-relay/tree/zero-trust)
+[**Install via BRAT (60s)**](#option-1-install-via-brat-recommended-on-mobile--desktop) · [**Setup Guide (Token & OAuth Client ID)**](docs/SETUP.md) · [**Download v3.4.1 (.zip)**](https://github.com/nqnhat369/obsidian-vault-relay/releases/latest) · [**Live Website & Comparison Guide**](https://nqnhat369.github.io/obsidian-vault-relay/) ([**Tiếng Việt**](https://nqnhat369.github.io/obsidian-vault-relay/vi/)) · [**Zero-Trust Edition (`zero-trust` branch)**](https://github.com/nqnhat369/obsidian-vault-relay/tree/zero-trust)
 
 > **100% Local-to-GitHub Architecture:** Vault Relay runs inside Obsidian and talks directly to `api.github.com` over HTTPS. There are zero author-operated servers, zero shared OAuth apps, and zero telemetry.
 
@@ -111,7 +111,9 @@ For threat models where convenience features are unwanted attack surface, Vault 
 
 1. Click the **Vault Relay** ribbon icon in Obsidian. On the **Single-repo token** tab, click **Single-repo token ↗** and grant **Contents = Read and write** on **only 1 private repository** *(or use **Classic token (all repos) ↗** if you prefer classic tokens)*.
 2. Paste your token → click **Connect GitHub** → choose your **Private Vault** repository from the dropdown *(need a blank private repo? Click **New private repo ↗** right inside the modal)*.
-3. On your phone or tablet, open `Settings → Vault Relay → Pair mobile (QR)` on your laptop, scan the QR code, verify the repository name in the confirmation dialog, and tap **Confirm & pair**.
+3. On your phone or tablet, open `Settings → Vault Relay → Pair mobile (QR)` on your laptop, optionally click **Encrypt QR** with the auto-generated 8-char PIN, scan the QR code, verify the repository name, and tap **Confirm & pair**.
+
+> Prefer 8-character GitHub browser sign-in (self-owned OAuth / GitHub App Client ID) or need mobile/troubleshooting steps? See the full [**Setup Guide (`docs/SETUP.md`)**](docs/SETUP.md).
 
 ---
 
