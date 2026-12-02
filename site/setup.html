@@ -1,0 +1,325 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Vault Relay Setup Guide: Single-Repo PAT, OAuth &amp; QR PIN</title>
+  <meta name="description" content="Step-by-step setup guide for Vault Relay v3.4.1: create a single-repo GitHub token, optional self-owned OAuth Client ID, AES-256 PIN QR pairing & fixes.">
+  <meta http-equiv="content-language" content="en">
+  <link rel="canonical" href="https://nqnhat369.github.io/obsidian-vault-relay/setup.html">
+  <link rel="alternate" hreflang="en" href="https://nqnhat369.github.io/obsidian-vault-relay/setup.html">
+  <link rel="alternate" hreflang="vi" href="https://nqnhat369.github.io/obsidian-vault-relay/vi/setup.html">
+  <link rel="alternate" hreflang="x-default" href="https://nqnhat369.github.io/obsidian-vault-relay/setup.html">
+  <link rel="icon" type="image/svg+xml" href="./assets/favicon.svg">
+
+  <meta property="og:type" content="article">
+  <meta property="og:locale" content="en_US">
+  <meta property="og:locale:alternate" content="vi_VN">
+  <meta property="og:title" content="Vault Relay Setup Guide: Single-Repo PAT, Self-Owned OAuth & Encrypted QR">
+  <meta property="og:description" content="Connect Obsidian to a private GitHub repo in 20s with a single-repo token or personal OAuth Client ID, pair mobile via AES-256 PIN QR, and fix common issues.">
+  <meta property="og:url" content="https://nqnhat369.github.io/obsidian-vault-relay/setup.html">
+  <meta property="og:image" content="https://nqnhat369.github.io/obsidian-vault-relay/assets/og-banner.png">
+
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="Vault Relay Setup Guide: Single-Repo PAT, Self-Owned OAuth & Encrypted QR">
+  <meta name="twitter:description" content="Complete setup & troubleshooting guide for Vault Relay v3.4.1 on Desktop, Android, and iOS.">
+  <meta name="twitter:image" content="https://nqnhat369.github.io/obsidian-vault-relay/assets/og-banner.png">
+
+  <link rel="stylesheet" href="./styles.css">
+
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@graph": [
+      {
+        "@type": "BreadcrumbList",
+        "itemListElement": [
+          {
+            "@type": "ListItem",
+            "position": 1,
+            "name": "Vault Relay",
+            "item": "https://nqnhat369.github.io/obsidian-vault-relay/"
+          },
+          {
+            "@type": "ListItem",
+            "position": 2,
+            "name": "Complete Setup Guide",
+            "item": "https://nqnhat369.github.io/obsidian-vault-relay/setup.html"
+          }
+        ]
+      },
+      {
+        "@type": "Article",
+        "headline": "Vault Relay Complete Setup Guide: Single-Repo PAT, OAuth Client ID, Encrypted QR & Troubleshooting",
+        "inLanguage": "en",
+        "datePublished": "2026-12-02",
+        "dateModified": "2026-12-02",
+        "image": "https://nqnhat369.github.io/obsidian-vault-relay/assets/og-banner.png",
+        "author": {
+          "@type": "Person",
+          "name": "nqnhat369",
+          "url": "https://github.com/nqnhat369"
+        }
+      }
+    ]
+  }
+  </script>
+</head>
+<body>
+  <header class="site-header">
+    <div class="container nav-inner">
+      <a class="brand-link" href="./" id="setup-nav-brand">
+        <span class="brand-mark" aria-hidden="true">
+          <svg width="20" height="20" viewBox="0 0 64 64" fill="none">
+            <path d="M16 23H44M44 23L36 15M44 23L36 31" stroke="#2DD4BF" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round"/>
+            <path d="M48 41H20M20 41L28 33M20 41L28 49" stroke="#FB923C" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>
+        </span>
+        <span>Vault Relay</span>
+        <span class="brand-version">v3.4.1</span>
+      </a>
+
+      <nav class="nav-links" aria-label="Primary">
+        <a href="./#what-is-vault-relay" id="setup-nav-overview">Overview</a>
+        <a href="./setup.html" aria-current="page" id="setup-nav-guide">Setup Guide</a>
+        <a href="./compare.html" id="setup-nav-compare">2026 Sync Guide</a>
+        <a href="./#editions" id="setup-nav-editions">Zero-Trust</a>
+      </nav>
+
+      <div class="nav-actions">
+        <div class="lang-switch" role="group" aria-label="Language switcher">
+          <span class="lang-option" aria-current="true" lang="en">EN</span>
+          <a class="lang-option" href="./vi/setup.html" hreflang="vi" lang="vi" id="setup-lang-vi" title="Xem hướng dẫn Tiếng Việt">VI</a>
+        </div>
+        <a class="btn btn-sm btn-secondary nav-github-btn" href="https://github.com/nqnhat369/obsidian-vault-relay" id="setup-nav-github">GitHub</a>
+        <a class="btn btn-sm btn-primary" href="./#install" id="setup-nav-cta">Install Free</a>
+      </div>
+    </div>
+  </header>
+
+  <main>
+    <section class="page-hero">
+      <div class="container">
+        <div class="breadcrumb"><a href="./">Vault Relay</a> / Complete Setup Guide</div>
+        <h1 style="font-size:clamp(1.85rem, 3.2vw, 2.55rem); line-height:1.16; letter-spacing:-0.028em; max-width:28ch;">
+          Vault Relay Setup Guide: Single-Repo Token, OAuth Client ID &amp; Encrypted QR
+        </h1>
+        <p style="margin-top:14px; color:var(--color-muted); max-width:68ch; font-size:1.04rem;">
+          Vault Relay runs 100% locally between Obsidian and <code class="code-tag">api.github.com</code> with zero shared author OAuth apps or backend servers. <strong>Fastest path (90% of users):</strong> use <strong>Method 1 (Fine-Grained Single-Repo Token)</strong> below — it takes ~20 seconds and requires no OAuth App or Client ID.
+        </p>
+      </div>
+    </section>
+
+    <section class="section" id="step-0">
+      <div class="container">
+        <div class="answer-block">
+          <h2>Step 0: Create 1 Empty Private Repository</h2>
+          <p>
+            Open <a href="https://github.com/new?visibility=private&name=my-obsidian-vault">github.com/new (pre-filled Private)</a>, verify visibility is set to <strong>Private</strong> (Vault Relay blocks Public repositories automatically), leave README and <code class="code-tag">.gitignore</code> unchecked, and click <strong>Create repository</strong>.
+          </p>
+        </div>
+
+        <div class="section-head" id="method-1">
+          <div class="section-kicker">Step 1 — Method 1 (Recommended • 20s • Least Privilege)</div>
+          <h2>Connect with a Fine-Grained Single-Repo Token</h2>
+          <p>
+            This token can access <strong>only</strong> your single private vault repository — no Client ID or GitHub App needed. Open Vault Relay in Obsidian, stay on <strong>Single-repo token</strong>, and click <strong>Single-repo token ↗</strong> (<a href="https://github.com/settings/personal-access-tokens/new">github.com/settings/personal-access-tokens/new</a>).
+          </p>
+        </div>
+
+        <div class="table-wrap">
+          <table class="comp-table">
+            <thead>
+              <tr>
+                <th scope="col">Field on GitHub</th>
+                <th scope="col" class="highlight-col">What to Set</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><strong>Token name</strong></td>
+                <td class="highlight-col">Any label you recognize (for example: <code class="code-tag">Obsidian Vault Relay</code>)</td>
+              </tr>
+              <tr>
+                <td><strong>Expiration</strong></td>
+                <td class="highlight-col">Pick your preferred lifetime (e.g. <code class="code-tag">90 days</code> or <code class="code-tag">Custom</code>)</td>
+              </tr>
+              <tr>
+                <td><strong>Repository access</strong></td>
+                <td class="highlight-col">Select <strong>Only select repositories</strong> → choose your <strong>1 Private Vault repository</strong></td>
+              </tr>
+              <tr>
+                <td><strong>Repository permissions → Contents</strong></td>
+                <td class="highlight-col">Change from <em>No access</em> to <strong>Read and write</strong> (leave every other permission at <em>No access</em>)</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <p style="margin-top:16px; color:var(--color-muted); max-width:72ch; font-size:0.95rem;">
+          Scroll down, click <strong>Generate token</strong>, copy the <code class="code-tag">github_pat_...</code> string, paste it into Vault Relay, click <strong>Connect GitHub</strong>, and pick your private repository from the dropdown. <em>(A <strong>Classic token (all repos) ↗</strong> button is available as a fallback, though fine-grained single-repo tokens are strongly preferred.)</em>
+        </p>
+      </div>
+    </section>
+
+    <section class="section section-alt" id="method-2">
+      <div class="container">
+        <div class="section-head">
+          <div class="section-kicker">Step 1 — Method 2 (Optional • 8-Char Browser Sign-In)</div>
+          <h2>Self-Owned OAuth App or GitHub App Client ID</h2>
+          <p>
+            Vault Relay ships with zero hardcoded author Client IDs (<code class="code-tag">DEFAULT_GITHUB_APP_CLIENT_ID = ""</code>) so nobody — not even the plugin author — can revoke your login.
+          </p>
+        </div>
+
+        <div class="table-wrap">
+          <table class="comp-table">
+            <thead>
+              <tr>
+                <th scope="col">Field on GitHub (<a href="https://github.com/settings/applications/new">New OAuth App</a>)</th>
+                <th scope="col" class="highlight-col">Exact Value for Option 2A (Personal OAuth App)</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><strong>Application name</strong></td>
+                <td class="highlight-col">Any name you like (e.g. <code class="code-tag">My Vault Relay</code>) — visible only to you</td>
+              </tr>
+              <tr>
+                <td><strong>Homepage URL</strong></td>
+                <td class="highlight-col"><code class="code-tag">https://obsidian.md</code></td>
+              </tr>
+              <tr>
+                <td><strong>Authorization callback URL</strong></td>
+                <td class="highlight-col"><code class="code-tag">https://obsidian.md</code> (leave <strong>Allow wildcard matching</strong> unchecked)</td>
+              </tr>
+              <tr>
+                <td><strong>Enable Device Flow</strong></td>
+                <td class="highlight-col"><strong>Check this box</strong> (required for 8-character code sign-in)</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div class="prose-grid">
+          <article class="feature-card">
+            <h3>Copy Client ID Only (Never a Client Secret)</h3>
+            <p>
+              Click <strong>Register application</strong>, copy only the <code class="code-tag">Client ID</code> (<code class="code-tag">Ov23li...</code> for OAuth App, or <code class="code-tag">Iv23li...</code> if you used the pre-filled <strong>Single-repo GitHub App ↗</strong> button inside Vault Relay), paste it into Vault Relay, and click <strong>Sign in with GitHub</strong>.
+            </p>
+          </article>
+
+          <article class="feature-card">
+            <h3>IME / Vietnamese Telex Tip for 8-Char Device Codes</h3>
+            <p>
+              Always click <strong>Copy &amp; open GitHub ↗</strong> and <strong>Paste</strong> (<code class="code-tag">Ctrl+V</code> / <code class="code-tag">Cmd+V</code>) into the first OTP box on <code class="code-tag">github.com/login/device</code>. Typing repeated letters manually (such as <code class="code-tag">EE</code> in <code class="code-tag">5E98-07EE</code>) while Vietnamese Telex or CJK IME is active can trigger accent composition (<code class="code-tag">e+e → ê</code>) and delete the previous digit.
+            </p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="step-2">
+      <div class="container">
+        <div class="section-head">
+          <div class="section-kicker">Step 2 — Pair Android, iOS &amp; Second Laptops</div>
+          <h2>Pair your 2nd device via AES-256 PIN QR Code</h2>
+          <p>
+            Install Vault Relay on your phone via BRAT (<code class="code-tag">nqnhat369/obsidian-vault-relay</code>) or extract <code class="code-tag">vault-relay-3.4.1.zip</code> directly into <code class="code-tag">&lt;configDir&gt;/plugins/vault-relay/</code>.
+          </p>
+        </div>
+
+        <div class="steps-grid">
+          <div class="step-card">
+            <span class="step-num">1</span>
+            <h3>Open Pair mobile (QR)</h3>
+            <p>
+              On your configured laptop, go to <code class="code-tag">Settings → Vault Relay → Pair mobile (QR)</code>. Vault Relay auto-generates a strong <strong>8-character alphanumeric PIN</strong> (minimum 6 characters).
+            </p>
+          </div>
+
+          <div class="step-card">
+            <span class="step-num">2</span>
+            <h3>Click Encrypt QR</h3>
+            <p>
+              Click <strong>Encrypt QR</strong> to encrypt the pairing payload with Web Crypto <code class="code-tag">PBKDF2 + AES-256-GCM</code> and a <strong>15-minute cryptographic expiry</strong>, then scan with your phone camera.
+            </p>
+          </div>
+
+          <div class="step-card">
+            <span class="step-num">3</span>
+            <h3>Verify &amp; Confirm &amp; pair</h3>
+            <p>
+              Enter the PIN on your phone, double-check the exact target <code class="code-tag">owner/repo</code> and <code class="code-tag">branch</code> shown in the confirmation prompt, and tap <strong>Confirm &amp; pair</strong>.
+            </p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section section-alt" id="troubleshooting">
+      <div class="container">
+        <div class="section-head">
+          <div class="section-kicker">Quick Troubleshooting</div>
+          <h2>Common setup issues and exact fixes</h2>
+          <p>Solutions to the four most common mobile and GitHub credential pitfalls.</p>
+        </div>
+
+        <div class="table-wrap">
+          <table class="comp-table">
+            <thead>
+              <tr>
+                <th scope="col">Symptom</th>
+                <th scope="col" class="highlight-col">Cause &amp; Fix</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><strong><code class="code-tag">Write access denied (Read-only token)</code> (HTTP 403)</strong></td>
+                <td class="highlight-col">Your Fine-Grained PAT is missing write permission. Edit the token on GitHub → <strong>Repository permissions → Contents</strong> → set to <strong>Read and write</strong>.</td>
+              </tr>
+              <tr>
+                <td><strong>Plugin doesn't appear in Community plugins (Mobile)</strong></td>
+                <td class="highlight-col">Some Android/iOS unzippers create a double-nested folder (<code class="code-tag">plugins/vault-relay-3.4.1/vault-relay/</code>). Move the inner <code class="code-tag">vault-relay/</code> folder directly into <code class="code-tag">&lt;configDir&gt;/plugins/</code> and restart Obsidian.</td>
+              </tr>
+              <tr>
+                <td><strong>Typing 8-char Device Flow code deletes a digit</strong></td>
+                <td class="highlight-col">Triggered by an active keyboard IME (e.g. Vietnamese Telex <code class="code-tag">e+e → ê</code>). Click <strong>Copy &amp; open GitHub ↗</strong> and <strong>Paste</strong> into the first box, or switch your keyboard to English (<code class="code-tag">EN</code>).</td>
+              </tr>
+              <tr>
+                <td><strong>Need zero OAuth, zero QR &amp; RAM-only tokens?</strong></td>
+                <td class="highlight-col">Switch to the hardened <a href="https://github.com/nqnhat369/obsidian-vault-relay/tree/zero-trust">Zero-Trust Edition (<code class="code-tag">zero-trust</code> branch)</a> with outbound URL firewalling and Session-RAM-only token storage.</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div style="display:flex; flex-wrap:wrap; gap:12px; margin-top:24px;">
+          <a class="btn btn-primary" href="./#install" id="setup-bottom-install">Back to Quick Install</a>
+          <a class="btn btn-secondary" href="https://github.com/nqnhat369/obsidian-vault-relay/blob/main/docs/SETUP.md" id="setup-bottom-md">View docs/SETUP.md on GitHub</a>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container">
+      <div class="footer-top">
+        <div>
+          <strong style="color:#FFFFFF;">Vault Relay v3.4.1</strong>
+          <p style="margin-top:6px; color:#94A3B8;">100% local-to-GitHub Obsidian sync for Android, iOS, and Desktop (MIT License).</p>
+        </div>
+        <div class="footer-links">
+          <a href="./vi/setup.html" hreflang="vi" lang="vi" id="setup-footer-vi">Tiếng Việt</a>
+          <a href="./">Home</a>
+          <a href="./compare.html">2026 Sync Guide</a>
+          <a href="https://github.com/nqnhat369/obsidian-vault-relay">GitHub</a>
+          <a href="https://github.com/nqnhat369/obsidian-vault-relay/blob/main/DISCLAIMER.md">Disclaimer</a>
+        </div>
+      </div>
+    </div>
+  </footer>
+
+  <script src="./app.js" defer></script>
+</body>
+</html>

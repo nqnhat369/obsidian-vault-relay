@@ -135,8 +135,8 @@
       <nav class="nav-links" aria-label="Primary">
         <a href="#what-is-vault-relay" id="nav-why">Overview</a>
         <a href="#compare" id="nav-compare">Compare</a>
+        <a href="./setup.html" id="nav-setup">Setup Guide</a>
         <a href="#editions" id="nav-editions">Zero-Trust</a>
-        <a href="#install" id="nav-install">Install (60s)</a>
         <a href="./compare.html" id="nav-deep-compare">2026 Sync Guide</a>
       </nav>
 
@@ -569,12 +569,16 @@
 
           <div class="step-card">
             <span class="step-num">3</span>
-            <h3>Pair Mobile via QR + Confirm</h3>
+            <h3>Pair Mobile via Encrypted QR</h3>
             <p>
-              Open <code class="code-tag">Settings → Vault Relay → Pair mobile (QR)</code> on your laptop (optionally set a 4+ char AES-256 PIN), scan with your phone camera, verify the repository name, and tap <strong>Confirm &amp; pair</strong>.
+              Open <code class="code-tag">Settings → Vault Relay → Pair mobile (QR)</code> on your laptop, click <strong>Encrypt QR</strong> with the auto-generated 8-char PIN, scan with your phone camera, verify the repo, and tap <strong>Confirm &amp; pair</strong>.
             </p>
           </div>
         </div>
+
+        <p style="margin-top:20px; color:var(--color-muted); font-size:0.94rem;">
+          Need exact GitHub fields for Fine-Grained PAT, self-owned OAuth Client ID, or mobile troubleshooting? Read the <a href="./setup.html"><strong>Complete Setup &amp; Troubleshooting Guide →</strong></a>
+        </p>
       </div>
     </section>
 

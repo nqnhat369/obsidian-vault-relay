@@ -22,6 +22,8 @@
 ## Links
 - [Homepage & Interactive Preview (English)](https://nqnhat369.github.io/obsidian-vault-relay/): Overview, interactive v3.4.1 UI preview, FAQ, and 60-second BRAT installation instructions.
 - [Trang chủ & Hướng dẫn Tiếng Việt (`vi`)](https://nqnhat369.github.io/obsidian-vault-relay/vi/): Full native Vietnamese landing page for multi-device Obsidian users.
+- [Complete Setup & Troubleshooting Guide (English)](https://nqnhat369.github.io/obsidian-vault-relay/setup.html): Step-by-step fields for Single-Repo PAT, self-owned OAuth/GitHub App Client ID, AES-256 PIN QR pairing, and common fixes (HTTP 403, mobile zip nesting, IME/Telex OTP tips).
+- [Hướng dẫn cài đặt & Xử lý lỗi chi tiết (`vi`)](https://nqnhat369.github.io/obsidian-vault-relay/vi/setup.html): Vietnamese setup guide covering Single-Repo PAT, OAuth Client ID, AES-256 PIN QR pairing, and Vietnamese Telex IME tips.
 - [2026 Obsidian Sync Comparison Guide (English)](https://nqnhat369.github.io/obsidian-vault-relay/compare.html): Sourced side-by-side comparison of Vault Relay v3.4.1, Official Obsidian Sync ($4-$8/mo), Obsidian Git, and Remotely Save.
 - [Cẩm nang so sánh đồng bộ Obsidian 2026 (`vi`)](https://nqnhat369.github.io/obsidian-vault-relay/vi/compare.html): Sourced Vietnamese comparison guide.
 - [GitHub Repository (Standard Edition)](https://github.com/nqnhat369/obsidian-vault-relay): Source code, README, and BRAT install target (`nqnhat369/obsidian-vault-relay`).

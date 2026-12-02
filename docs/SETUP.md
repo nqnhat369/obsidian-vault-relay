@@ -1,5 +1,7 @@
 # Vault Relay — Complete Setup Guide
 
+[← Back to README](../README.md) · [**Web Setup Guide (EN)**](https://nqnhat369.github.io/obsidian-vault-relay/setup.html) · [**Hướng dẫn Tiếng Việt**](https://nqnhat369.github.io/obsidian-vault-relay/vi/setup.html) · [**Zero-Trust Edition**](https://github.com/nqnhat369/obsidian-vault-relay/tree/zero-trust)
+
 Vault Relay runs **100% locally** between your device and GitHub (`api.github.com`). Because there is **no shared author-operated OAuth App** and **no backend server**, you stay in complete control of your credentials.
 
 > **Fastest path (90% of users):** Use **Method 1 (Fine-Grained Single-Repo Token)** below — takes ~20 seconds and **does not require creating an OAuth App or Client ID**.
