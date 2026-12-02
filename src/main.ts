@@ -1,5 +1,19 @@
-import { Notice, Platform, Plugin, TFile, normalizePath, requestUrl } from "obsidian";
-import { normalizeVaultPath, parseRepoSlug } from "./crypto-git.ts";
+import {
+  Notice,
+  Platform,
+  Plugin,
+  TFile,
+  normalizePath,
+  requestUrl,
+  requireApiVersion
+} from "obsidian";
+import {
+  createAsyncQueue,
+  isProtectedPath,
+  normalizeConfigDir,
+  normalizeVaultPath,
+  parseRepoSlug
+} from "./crypto-git.ts";
 import {
   GitHubRelayClient,
   type HttpRequestOptions,
@@ -27,7 +41,9 @@ import {
   type TokenPersistence,
   type VaultRelayData,
   createDefaultDeviceConfig,
-  createIdleSnapshot
+  createIdleSnapshot,
+  sanitizeDeviceConfig,
+  sanitizeVaultRelayData
 } from "./types.ts";
 
 const DEVICE_STORAGE_KEY = "vault-relay:zero-trust-device-v1";
@@ -53,10 +69,10 @@ function createPinnedObsidianTransport(owner: string, repo: string): HttpTranspo
       throw: false
     });
 
-    let parsedJson: any = null;
+    let parsedJson: unknown = null;
     if (res.text && res.text.trim().length > 0) {
       try {
-        parsedJson = JSON.parse(res.text);
+        parsedJson = JSON.parse(res.text) as unknown;
       } catch {
         parsedJson = null;
       }
@@ -80,21 +96,26 @@ export default class VaultRelayPlugin extends Plugin implements SyncPulseModalHo
 
   private snapshot: SyncSnapshot = createIdleSnapshot();
   private modalListeners = new Set<() => void>();
+  private activeModals = new Set<{ close: () => void }>();
+  private settingTab: VaultRelaySettingTab | null = null;
   private statusBarPillEl: HTMLElement | null = null;
   private statusDotEl: HTMLElement | null = null;
   private statusTextEl: HTMLElement | null = null;
   private ribbonIconEl: HTMLElement | null = null;
 
+  private readonly saveQueue = createAsyncQueue();
+  private readonly mutatingPaths = new Set<string>();
+  private syncBusy = false;
+  private userEditedDuringSync = false;
   private pendingLocalChanges = 0;
-  private isMutatingDisk = false;
   private lastAutoResumeAt = 0;
-  private dirtyCountTimer: ReturnType<typeof setTimeout> | null = null;
-  private autoPushTimer: ReturnType<typeof setTimeout> | null = null;
+  private dirtyCountTimer: number | null = null;
+  private autoPushTimer: number | null = null;
 
   async onload(): Promise<void> {
     await this.loadAllConfigs();
 
-    this.ribbonIconEl = this.addRibbonIcon("shield-check", "Vault Relay (Zero-Trust): Sync", () => {
+    this.ribbonIconEl = this.addRibbonIcon("shield-check", "Vault Relay (Zero-Trust)", () => {
       this.openSyncPulseModal(true);
     });
 
@@ -106,15 +127,15 @@ export default class VaultRelayPlugin extends Plugin implements SyncPulseModalHo
         attr: {
           role: "button",
           tabindex: "0",
-          "aria-label": "Vault Relay Zero-Trust"
+          "aria-label": "Vault Relay (Zero-Trust)"
         }
       });
       this.statusDotEl = pill.createSpan({ cls: "vr-dot" });
       this.statusTextEl = pill.createSpan({ text: "Vault Relay" });
       this.statusBarPillEl = pill;
 
-      pill.addEventListener("click", () => this.openSyncPulseModal(false));
-      pill.addEventListener("keydown", (ev) => {
+      this.registerDomEvent(pill, "click", () => this.openSyncPulseModal(false));
+      this.registerDomEvent(pill, "keydown", (ev: KeyboardEvent) => {
         if (ev.key === "Enter" || ev.key === " ") {
           ev.preventDefault();
           this.openSyncPulseModal(false);
@@ -143,15 +164,18 @@ export default class VaultRelayPlugin extends Plugin implements SyncPulseModalHo
       }
     });
 
-    this.addSettingTab(new VaultRelaySettingTab(this.app, this));
+    this.settingTab = new VaultRelaySettingTab(this.app, this);
+    this.addSettingTab(this.settingTab);
 
-    this.registerEvent(this.app.vault.on("create", () => this.onLocalVaultActivity()));
-    this.registerEvent(this.app.vault.on("modify", () => this.onLocalVaultActivity()));
-    this.registerEvent(this.app.vault.on("delete", () => this.onLocalVaultActivity()));
-    this.registerEvent(this.app.vault.on("rename", () => this.onLocalVaultActivity()));
+    this.registerEvent(this.app.vault.on("create", (f) => this.onLocalVaultActivity(f.path)));
+    this.registerEvent(this.app.vault.on("modify", (f) => this.onLocalVaultActivity(f.path)));
+    this.registerEvent(this.app.vault.on("delete", (f) => this.onLocalVaultActivity(f.path)));
+    this.registerEvent(
+      this.app.vault.on("rename", (f, oldPath) => this.onLocalVaultActivity(f.path, oldPath))
+    );
 
-    this.registerDomEvent(document, "visibilitychange", () => {
-      if (document.visibilityState === "visible") {
+    this.registerDomEvent(activeDocument, "visibilitychange", () => {
+      if (activeDocument.visibilityState === "visible") {
         this.maybeRunAutoResumeSync();
       }
     });
@@ -159,42 +183,58 @@ export default class VaultRelayPlugin extends Plugin implements SyncPulseModalHo
       this.maybeRunAutoResumeSync();
     });
 
-    this.app.workspace.onLayoutReady(async () => {
-      await this.refreshPendingCountQuietly();
-      if (
-        this.deviceConfig.triggerMode === "smart-auto" &&
-        this.deviceConfig.autoPullOnOpen &&
-        this.isConfigured() &&
-        !this.isPublicRepoBlocked()
-      ) {
-        this.lastAutoResumeAt = Date.now();
-        void this.executeSync({ silentBackground: true });
-      }
+    this.app.workspace.onLayoutReady(() => {
+      void this.onWorkspaceReady();
     });
 
     this.refreshStatusPill();
   }
 
+  private async onWorkspaceReady(): Promise<void> {
+    await this.refreshPendingCountQuietly();
+    if (
+      this.deviceConfig.triggerMode === "smart-auto" &&
+      this.deviceConfig.autoPullOnOpen &&
+      this.isConfigured() &&
+      !this.isPublicRepoBlocked()
+    ) {
+      this.lastAutoResumeAt = Date.now();
+      void this.executeSync({ silentBackground: true });
+    }
+  }
+
   onunload(): void {
     this.sessionPat = "";
     this.clearTimers();
+    this.settingTab?.hide();
+    for (const modal of [...this.activeModals]) {
+      modal.close();
+    }
+    this.activeModals.clear();
     this.modalListeners.clear();
+  }
+
+  registerActiveModal(modal: { close: () => void }): () => void {
+    this.activeModals.add(modal);
+    return () => {
+      this.activeModals.delete(modal);
+    };
   }
 
   private clearTimers(): void {
     if (this.dirtyCountTimer !== null) {
-      clearTimeout(this.dirtyCountTimer);
+      window.clearTimeout(this.dirtyCountTimer);
       this.dirtyCountTimer = null;
     }
     if (this.autoPushTimer !== null) {
-      clearTimeout(this.autoPushTimer);
+      window.clearTimeout(this.autoPushTimer);
       this.autoPushTimer = null;
     }
   }
 
   reconfigureAutomationTimers(): void {
     if (this.deviceConfig.triggerMode !== "smart-auto" && this.autoPushTimer !== null) {
-      clearTimeout(this.autoPushTimer);
+      window.clearTimeout(this.autoPushTimer);
       this.autoPushTimer = null;
     }
   }
@@ -205,6 +245,7 @@ export default class VaultRelayPlugin extends Plugin implements SyncPulseModalHo
       !this.deviceConfig.autoPullOnOpen ||
       !this.isConfigured() ||
       this.isPublicRepoBlocked() ||
+      this.syncBusy ||
       this.snapshot.running
     ) {
       return;
@@ -215,11 +256,38 @@ export default class VaultRelayPlugin extends Plugin implements SyncPulseModalHo
     void this.executeSync({ silentBackground: true });
   }
 
-  private onLocalVaultActivity(): void {
-    if (this.isMutatingDisk) return;
+  private isPathSuppressed(rawPath?: string): boolean {
+    if (!rawPath) return false;
+    const norm = normalizeVaultPath(rawPath);
+    return norm !== null && this.mutatingPaths.has(norm);
+  }
 
-    if (this.dirtyCountTimer !== null) clearTimeout(this.dirtyCountTimer);
-    this.dirtyCountTimer = setTimeout(() => {
+  private async withMutatingPath<T>(rawPath: string, fn: () => Promise<T>): Promise<T> {
+    const norm = normalizeVaultPath(rawPath);
+    if (norm) this.mutatingPaths.add(norm);
+    try {
+      return await fn();
+    } finally {
+      if (norm) this.mutatingPaths.delete(norm);
+    }
+  }
+
+  private onLocalVaultActivity(changedPath?: string, oldPath?: string): void {
+    if (this.isPathSuppressed(changedPath) || this.isPathSuppressed(oldPath)) {
+      return;
+    }
+
+    if (this.syncBusy) {
+      this.userEditedDuringSync = true;
+      return;
+    }
+
+    this.schedulePostEditTimers();
+  }
+
+  private schedulePostEditTimers(): void {
+    if (this.dirtyCountTimer !== null) window.clearTimeout(this.dirtyCountTimer);
+    this.dirtyCountTimer = window.setTimeout(() => {
       void this.refreshPendingCountQuietly();
     }, 1200);
 
@@ -228,49 +296,56 @@ export default class VaultRelayPlugin extends Plugin implements SyncPulseModalHo
       this.isConfigured() &&
       !this.isPublicRepoBlocked()
     ) {
-      if (this.autoPushTimer !== null) clearTimeout(this.autoPushTimer);
+      if (this.autoPushTimer !== null) window.clearTimeout(this.autoPushTimer);
       const waitMs = Math.max(10, this.deviceConfig.autoPushIdleSec) * 1000;
-      this.autoPushTimer = setTimeout(() => {
-        if (!this.snapshot.running) {
+      this.autoPushTimer = window.setTimeout(() => {
+        if (!this.syncBusy && !this.snapshot.running) {
           void this.executeSync({ silentBackground: true });
         }
       }, waitMs);
     }
   }
 
-  private async loadAllConfigs(): Promise<void> {
-    const raw = (await this.loadData()) as Record<string, any> | null;
-    this.dataState = {
-      ...DEFAULT_VAULT_RELAY_DATA,
-      ...(raw || {}),
-      lastSyncedSha: { ...(raw?.lastSyncedSha || {}) },
-      localHashCache: { ...(raw?.localHashCache || {}) },
-      uploadedBlobCache: { ...(raw?.uploadedBlobCache || {}) },
-      recentOverwrites: Array.isArray(raw?.recentOverwrites) ? [...raw.recentOverwrites] : []
-    };
+  private getFallbackStorageKey(): string {
+    return `${DEVICE_STORAGE_KEY}:${this.app.vault.getName()}`;
+  }
 
-    // Scrub any legacy fields from data.json
-    const legacyRecord = this.dataState as unknown as Record<string, unknown>;
-    if ("pat" in legacyRecord || "activeConflicts" in legacyRecord || "allowPublicRepo" in legacyRecord) {
-      delete legacyRecord.pat;
-      delete legacyRecord.activeConflicts;
-      delete legacyRecord.allowPublicRepo;
-      await this.persistVaultData();
+  private readRawDeviceStorage(): unknown {
+    if (requireApiVersion("1.8.7")) {
+      return this.app.loadLocalStorage(DEVICE_STORAGE_KEY) as unknown;
     }
-
-    const defaults = createDefaultDeviceConfig(Platform.isMobile);
-    const savedDevice = this.app.loadLocalStorage(DEVICE_STORAGE_KEY) as Partial<DeviceLocalConfig> | null;
-    this.deviceConfig = {
-      ...defaults,
-      ...(savedDevice || {})
-    };
-    if (this.deviceConfig.tokenPersistence === "session-ram") {
-      this.deviceConfig.pat = "";
+    try {
+      const rawText = window.localStorage.getItem(this.getFallbackStorageKey());
+      return rawText ? (JSON.parse(rawText) as unknown) : null;
+    } catch {
+      return null;
     }
   }
 
+  private writeRawDeviceStorage(value: DeviceLocalConfig): void {
+    if (requireApiVersion("1.8.7")) {
+      this.app.saveLocalStorage(DEVICE_STORAGE_KEY, value);
+      return;
+    }
+    try {
+      window.localStorage.setItem(this.getFallbackStorageKey(), JSON.stringify(value));
+    } catch {
+      // Storage unavailable
+    }
+  }
+
+  private async loadAllConfigs(): Promise<void> {
+    const rawVault: unknown = await this.loadData();
+    const { data, hadLegacyFields } = sanitizeVaultRelayData(rawVault);
+    this.dataState = data;
+    if (hadLegacyFields) {
+      await this.persistVaultData();
+    }
+    this.deviceConfig = sanitizeDeviceConfig(this.readRawDeviceStorage(), Platform.isMobile);
+  }
+
   async persistVaultData(): Promise<void> {
-    await this.saveData(this.dataState);
+    await this.saveQueue(() => this.saveData(this.dataState));
   }
 
   saveDeviceConfig(): void {
@@ -278,7 +353,7 @@ export default class VaultRelayPlugin extends Plugin implements SyncPulseModalHo
       ...this.deviceConfig,
       pat: this.deviceConfig.tokenPersistence === "session-ram" ? "" : this.deviceConfig.pat
     };
-    this.app.saveLocalStorage(DEVICE_STORAGE_KEY, diskPayload);
+    this.writeRawDeviceStorage(diskPayload);
   }
 
   // ─── Write-Only Token & Persistence Controls ───
@@ -429,7 +504,15 @@ export default class VaultRelayPlugin extends Plugin implements SyncPulseModalHo
   }
 
   async handleUndoOverwrite(overwriteId: string): Promise<void> {
-    this.isMutatingDisk = true;
+    if (this.syncBusy || this.snapshot.running) {
+      new Notice("Vault Relay: Wait for the current sync to finish before restoring.");
+      return;
+    }
+    this.syncBusy = true;
+    this.snapshot = { ...this.snapshot, running: true, statusLine: "Restoring note..." };
+    this.refreshStatusPill();
+    this.notifyModalListeners();
+
     try {
       const restored = await undoOverwriteFromGitHub({
         overwriteId,
@@ -446,9 +529,19 @@ export default class VaultRelayPlugin extends Plugin implements SyncPulseModalHo
     } catch (err) {
       new Notice(`Restore failed: ${err instanceof Error ? err.message : String(err)}`);
     } finally {
-      this.isMutatingDisk = false;
+      this.syncBusy = false;
+      this.snapshot = {
+        ...this.snapshot,
+        running: false,
+        statusLine: this.dataState.lastSyncSummary
+      };
       await this.refreshPendingCountQuietly();
+      this.refreshStatusPill();
       this.notifyModalListeners();
+      if (this.userEditedDuringSync) {
+        this.userEditedDuringSync = false;
+        this.schedulePostEditTimers();
+      }
     }
   }
 
@@ -467,7 +560,7 @@ export default class VaultRelayPlugin extends Plugin implements SyncPulseModalHo
     }
     const activePat = this.getActivePat();
     if (!activePat) {
-      throw new VaultRelayError("auth", "Arm your Single-Repo Token first");
+      throw new VaultRelayError("auth", "Arm your single-repo token first");
     }
     return new GitHubRelayClient({
       owner: parsed.owner,
@@ -503,7 +596,7 @@ export default class VaultRelayPlugin extends Plugin implements SyncPulseModalHo
     silentBackground: boolean;
     firstSyncStrategy?: FirstSyncStrategy;
   }): Promise<void> {
-    if (this.snapshot.running) return;
+    if (this.syncBusy || this.snapshot.running) return;
     if (!this.isConfigured()) {
       if (!opts.silentBackground) {
         this.openSyncPulseModal(false);
@@ -512,20 +605,23 @@ export default class VaultRelayPlugin extends Plugin implements SyncPulseModalHo
     }
 
     if (this.autoPushTimer !== null) {
-      clearTimeout(this.autoPushTimer);
+      window.clearTimeout(this.autoPushTimer);
       this.autoPushTimer = null;
     }
 
-    const client = this.buildGitHubClient();
-    const vaultPort = this.createVaultPort();
-    this.isMutatingDisk = true;
+    this.syncBusy = true;
+    this.userEditedDuringSync = false;
 
     try {
+      const client = this.buildGitHubClient();
+      const vaultPort = this.createVaultPort();
+
       const finalSnap = await runThreeStepSync({
         data: this.dataState,
         device: this.deviceConfig,
         vault: vaultPort,
         client,
+        configDir: this.app.vault.configDir,
         saveData: () => this.persistVaultData(),
         firstSyncStrategy: opts.firstSyncStrategy,
         onProgress: (nextSnap) => {
@@ -541,7 +637,7 @@ export default class VaultRelayPlugin extends Plugin implements SyncPulseModalHo
       if (opts.silentBackground) {
         if (finalSnap.overwrites.length > 0) {
           new Notice(
-            `Vault Relay: Replaced ${finalSnap.overwrites.length} cloud note(s) — open Vault Relay to Restore if needed.`
+            `Vault Relay: Replaced ${finalSnap.overwrites.length} cloud note(s) — open Vault Relay to restore if needed.`
           );
         } else if (finalSnap.changes.length > 0) {
           new Notice(`Vault Relay: ${this.dataState.lastSyncSummary}`);
@@ -553,7 +649,7 @@ export default class VaultRelayPlugin extends Plugin implements SyncPulseModalHo
       if (isFirstGate) {
         if (opts.silentBackground) {
           new Notice(
-            "Vault Relay: Open Vault Relay once to choose Cloud vs This Device for your first sync."
+            "Vault Relay: Open Vault Relay once to choose cloud vs this device for your first sync."
           );
         }
       } else if (!opts.silentBackground && !this.modalListeners.size) {
@@ -562,9 +658,13 @@ export default class VaultRelayPlugin extends Plugin implements SyncPulseModalHo
         new Notice(`Vault Relay: ${err instanceof Error ? err.message : String(err)}`);
       }
     } finally {
-      this.isMutatingDisk = false;
+      this.syncBusy = false;
       this.refreshStatusPill();
       this.notifyModalListeners();
+      if (this.userEditedDuringSync) {
+        this.userEditedDuringSync = false;
+        this.schedulePostEditTimers();
+      }
     }
   }
 
@@ -572,7 +672,8 @@ export default class VaultRelayPlugin extends Plugin implements SyncPulseModalHo
     try {
       this.pendingLocalChanges = await countPendingLocalChanges(
         this.dataState,
-        this.createVaultPort()
+        this.createVaultPort(),
+        this.app.vault.configDir
       );
     } catch {
       // Ignore transient rename error
@@ -635,12 +736,16 @@ export default class VaultRelayPlugin extends Plugin implements SyncPulseModalHo
   }
 
   private createVaultPort(): VaultStoragePort {
-    const { vault } = this.app;
+    const { vault, fileManager } = this.app;
     const adapter = vault.adapter;
+    const cfgDir = normalizeConfigDir(vault.configDir);
+    const cfgDirLower = cfgDir.toLowerCase();
 
-    const isDotObsidian = (p: string): boolean => {
+    const isConfigDirPath = (p: string): boolean => {
       const norm = normalizeVaultPath(p);
-      return Boolean(norm && (norm === ".obsidian" || norm.startsWith(".obsidian/")));
+      if (!norm) return false;
+      const lower = norm.toLowerCase();
+      return lower === cfgDirLower || lower.startsWith(`${cfgDirLower}/`);
     };
 
     const ensureParentFolders = async (filePath: string): Promise<void> => {
@@ -651,28 +756,25 @@ export default class VaultRelayPlugin extends Plugin implements SyncPulseModalHo
       let current = "";
       for (let i = 0; i < parts.length - 1; i++) {
         current = current ? `${current}/${parts[i]}` : parts[i];
-        if (current === ".obsidian" || current.startsWith(".obsidian/")) {
+        if (isConfigDirPath(current)) {
           if (!(await adapter.exists(current))) {
             await adapter.mkdir(current);
           }
-        } else {
-          if (!vault.getAbstractFileByPath(current) && !(await adapter.exists(current))) {
-            try {
-              await vault.createFolder(current);
-            } catch {
-              // Concurrent folder create
-            }
+        } else if (!vault.getAbstractFileByPath(current) && !(await adapter.exists(current))) {
+          try {
+            await vault.createFolder(current);
+          } catch {
+            // Concurrent folder create
           }
         }
       }
     };
 
-    const listDotObsidianFiles = async (dir: string, acc: LocalFileStat[]): Promise<void> => {
+    const listConfigDirFiles = async (dir: string, acc: LocalFileStat[]): Promise<void> => {
       if (!(await adapter.exists(dir))) return;
       const listed = await adapter.list(dir);
       for (const filePath of listed.files) {
-        const lower = filePath.toLowerCase();
-        if (lower.includes("plugins/vault-relay/data.json") || lower.startsWith(".obsidian/cache/")) {
+        if (isProtectedPath(filePath, true, cfgDir)) {
           continue;
         }
         const st = await adapter.stat(filePath);
@@ -682,8 +784,10 @@ export default class VaultRelayPlugin extends Plugin implements SyncPulseModalHo
       }
       for (const subFolder of listed.folders) {
         const lower = subFolder.toLowerCase();
-        if (lower === ".obsidian/cache" || lower === ".obsidian/plugins/vault-relay") continue;
-        await listDotObsidianFiles(subFolder, acc);
+        if (lower === `${cfgDirLower}/cache` || lower === `${cfgDirLower}/plugins/vault-relay`) {
+          continue;
+        }
+        await listConfigDirFiles(subFolder, acc);
       }
     };
 
@@ -695,14 +799,14 @@ export default class VaultRelayPlugin extends Plugin implements SyncPulseModalHo
           size: f.stat.size
         }));
         if (includeObsidianConfig) {
-          await listDotObsidianFiles(".obsidian", out);
+          await listConfigDirFiles(cfgDir, out);
         }
         return out;
       },
 
       readBinary: async (path: string): Promise<Uint8Array> => {
         const norm = normalizePath(path);
-        if (isDotObsidian(norm)) {
+        if (isConfigDirPath(norm)) {
           return new Uint8Array(await adapter.readBinary(norm));
         }
         const af = vault.getAbstractFileByPath(norm);
@@ -714,69 +818,65 @@ export default class VaultRelayPlugin extends Plugin implements SyncPulseModalHo
 
       writeBinary: async (path: string, bytes: Uint8Array): Promise<LocalFileStat> => {
         const norm = normalizePath(path);
-        await ensureParentFolders(norm);
-        const exactBuf = toExactArrayBuffer(bytes);
+        return this.withMutatingPath(norm, async () => {
+          await ensureParentFolders(norm);
+          const exactBuf = toExactArrayBuffer(bytes);
 
-        if (isDotObsidian(norm)) {
-          await adapter.writeBinary(norm, exactBuf);
-          const st = await adapter.stat(norm);
+          if (isConfigDirPath(norm)) {
+            await adapter.writeBinary(norm, exactBuf);
+            const st = await adapter.stat(norm);
+            return {
+              path: norm,
+              mtime: st?.mtime ?? Date.now(),
+              size: st?.size ?? bytes.byteLength
+            };
+          }
+
+          const existing = vault.getAbstractFileByPath(norm);
+          if (existing instanceof TFile) {
+            await vault.modifyBinary(existing, exactBuf);
+            return {
+              path: existing.path,
+              mtime: existing.stat.mtime,
+              size: existing.stat.size
+            };
+          }
+
+          if (await adapter.exists(norm)) {
+            await adapter.writeBinary(norm, exactBuf);
+            const st = await adapter.stat(norm);
+            return {
+              path: norm,
+              mtime: st?.mtime ?? Date.now(),
+              size: st?.size ?? bytes.byteLength
+            };
+          }
+
+          const created = await vault.createBinary(norm, exactBuf);
           return {
-            path: norm,
-            mtime: st?.mtime ?? Date.now(),
-            size: st?.size ?? bytes.byteLength
+            path: created.path,
+            mtime: created.stat.mtime,
+            size: created.stat.size
           };
-        }
-
-        const existing = vault.getAbstractFileByPath(norm);
-        if (existing instanceof TFile) {
-          await vault.modifyBinary(existing, exactBuf);
-          return {
-            path: existing.path,
-            mtime: existing.stat.mtime,
-            size: existing.stat.size
-          };
-        }
-
-        if (await adapter.exists(norm)) {
-          await adapter.writeBinary(norm, exactBuf);
-          const st = await adapter.stat(norm);
-          return {
-            path: norm,
-            mtime: st?.mtime ?? Date.now(),
-            size: st?.size ?? bytes.byteLength
-          };
-        }
-
-        const created = await vault.createBinary(norm, exactBuf);
-        return {
-          path: created.path,
-          mtime: created.stat.mtime,
-          size: created.stat.size
-        };
+        });
       },
 
       trashFile: async (path: string): Promise<void> => {
         const norm = normalizePath(path);
-        if (isDotObsidian(norm)) {
-          if (await adapter.exists(norm)) {
+        await this.withMutatingPath(norm, async () => {
+          if (isConfigDirPath(norm)) {
+            if (await adapter.exists(norm)) {
+              await adapter.remove(norm);
+            }
+            return;
+          }
+          const existing = vault.getAbstractFileByPath(norm);
+          if (existing instanceof TFile && requireApiVersion("1.6.6")) {
+            await fileManager.trashFile(existing);
+          } else if (await adapter.exists(norm)) {
             await adapter.remove(norm);
           }
-          return;
-        }
-        const existing = vault.getAbstractFileByPath(norm);
-        if (existing instanceof TFile) {
-          await vault.trash(existing, true);
-        } else if (await adapter.exists(norm)) {
-          await adapter.remove(norm);
-        }
-      },
-
-      exists: async (path: string): Promise<boolean> => {
-        const norm = normalizePath(path);
-        if (!isDotObsidian(norm) && vault.getAbstractFileByPath(norm) instanceof TFile) {
-          return true;
-        }
-        return adapter.exists(norm);
+        });
       }
     };
   }

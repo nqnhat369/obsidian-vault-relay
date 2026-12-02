@@ -4,6 +4,7 @@ import type {
   DeviceLocalConfig,
   FirstSyncStrategy,
   OverwriteRecord,
+  SyncFileChange,
   SyncSnapshot,
   TokenPersistence
 } from "./types.ts";
@@ -29,21 +30,37 @@ export interface SyncPulseModalHost {
   handleUndoOverwrite(overwriteId: string): Promise<void>;
   dismissOverwrite(overwriteId: string): Promise<void>;
   subscribeModal(listener: () => void): () => void;
+  registerActiveModal?(modal: { close: () => void }): () => void;
+}
+
+interface ActiveSyncDomRefs {
+  signature: string;
+  linkIconEl: HTMLElement;
+  stageBoxEl: HTMLElement;
+  stageStepEls: HTMLElement[];
+  trackWrapEl: HTMLElement;
+  trackFillRectEl: SVGRectElement;
+  statusTextEl: HTMLElement;
+  fileListWrapEl: HTMLElement;
+  fileListEl: HTMLElement | null;
+  renderedChangesCount: number;
+  syncBtnEl: HTMLButtonElement;
 }
 
 export class SyncPulseModal extends Modal {
   private readonly host: SyncPulseModalHost;
   private readonly autoStart: boolean;
   private unsubscribe: (() => void) | null = null;
-  private autoCloseTimer: ReturnType<typeof setTimeout> | null = null;
+  private unregisterModal: (() => void) | null = null;
+  private autoCloseTimer: number | null = null;
   private userPinnedOpen = false;
   private scheduledFinishTs: number | null = null;
   private busyUndoId: string | null = null;
 
-  // Ephemeral write-only manual setup fields (never pre-populated with stored PAT)
   private draftRepo = "";
   private draftPat = "";
   private draftPersistence: TokenPersistence = "device-local";
+  private activeSyncDom: ActiveSyncDomRefs | null = null;
 
   constructor(app: App, host: SyncPulseModalHost, autoStart: boolean) {
     super(app);
@@ -56,6 +73,7 @@ export class SyncPulseModal extends Modal {
 
   onOpen(): void {
     this.modalEl.addClass("vr-sync-dialog");
+    this.unregisterModal = this.host.registerActiveModal?.(this) ?? null;
     this.unsubscribe = this.host.subscribeModal(() => {
       this.render();
       this.maybeScheduleAutoClose();
@@ -76,16 +94,17 @@ export class SyncPulseModal extends Modal {
   onClose(): void {
     this.draftPat = "";
     this.cancelAutoClose();
-    if (this.unsubscribe) {
-      this.unsubscribe();
-      this.unsubscribe = null;
-    }
+    this.unsubscribe?.();
+    this.unsubscribe = null;
+    this.unregisterModal?.();
+    this.unregisterModal = null;
+    this.activeSyncDom = null;
     this.contentEl.empty();
   }
 
   private cancelAutoClose(): void {
     if (this.autoCloseTimer !== null) {
-      clearTimeout(this.autoCloseTimer);
+      window.clearTimeout(this.autoCloseTimer);
       this.autoCloseTimer = null;
     }
   }
@@ -105,7 +124,7 @@ export class SyncPulseModal extends Modal {
     ) {
       this.scheduledFinishTs = snap.finishedAt;
       this.cancelAutoClose();
-      this.autoCloseTimer = setTimeout(() => {
+      this.autoCloseTimer = window.setTimeout(() => {
         if (!this.userPinnedOpen) {
           this.close();
         }
@@ -114,17 +133,97 @@ export class SyncPulseModal extends Modal {
     }
   }
 
-  private render(): void {
-    const { contentEl } = this;
-    contentEl.empty();
+  private computeActiveSyncSignature(
+    snap: SyncSnapshot,
+    overwrites: OverwriteRecord[]
+  ): string {
+    const showAutoClose = this.autoCloseTimer !== null && !this.userPinnedOpen && !snap.running;
+    return [
+      this.host.getRepoLabel(),
+      this.host.getBranchLabel(),
+      this.host.isCustomBranchLocked() ? "1" : "0",
+      snap.caseCollisionPaths.join("|"),
+      snap.skippedLargePaths.join("|"),
+      overwrites.map((o) => `${o.id}:${this.busyUndoId === o.id ? "1" : "0"}`).join("|"),
+      showAutoClose ? "1" : "0"
+    ].join("::");
+  }
 
-    const root = contentEl.createDiv({ cls: "vr-modal" });
+  private appendChangeRow(listEl: HTMLElement, ch: SyncFileChange): void {
+    const row = listEl.createDiv({ cls: "vr-file-row" });
+    const sym = ch.kind === "pull" ? "↓" : ch.kind === "push" ? "↑" : "−";
+    const badgeCls =
+      ch.kind === "pull" ? "is-pull" : ch.kind === "push" ? "is-push" : "is-del";
+    row.createSpan({ cls: `vr-file-badge ${badgeCls}`, text: sym });
+    row.createSpan({ cls: "vr-file-path", text: ch.path });
+    if (ch.kind === "trash") {
+      row.createSpan({ cls: "vr-file-note", text: "in Trash" });
+    } else if (ch.kind === "delete-remote") {
+      row.createSpan({ cls: "vr-file-note", text: "removed" });
+    }
+  }
+
+  private updateActiveSyncInPlace(refs: ActiveSyncDomRefs, snap: SyncSnapshot): void {
+    refs.linkIconEl.toggleClass("is-spinning", snap.running);
+    setIcon(refs.linkIconEl, snap.running ? "refresh-cw" : "arrow-left-right");
+
+    refs.stageBoxEl.toggleClass("is-error", snap.stage === "error");
+    refs.stageBoxEl.toggleClass("is-offline", snap.stage === "offline");
+
+    const rank = this.stageRank(snap.stage);
+    refs.stageStepEls.forEach((stepEl, idx) => {
+      const stepNum = idx + 1;
+      stepEl.toggleClass("is-reached", rank >= stepNum);
+      stepEl.toggleClass("is-current", snap.running && rank === stepNum);
+    });
+
+    const pct = snap.progressRatio !== null ? Math.round(Math.max(4, Math.min(100, snap.progressRatio * 100))) : 0;
+    refs.trackWrapEl.setAttribute("aria-valuenow", String(pct));
+    refs.trackFillRectEl.setAttribute("width", String(pct));
+    refs.statusTextEl.setText(snap.statusLine);
+
+    if (snap.changes.length === 0 && refs.fileListEl) {
+      refs.fileListWrapEl.empty();
+      refs.fileListEl = null;
+      refs.renderedChangesCount = 0;
+    } else if (snap.changes.length > 0) {
+      if (!refs.fileListEl || snap.changes.length < refs.renderedChangesCount) {
+        refs.fileListWrapEl.empty();
+        refs.fileListEl = refs.fileListWrapEl.createDiv({ cls: "vr-file-list" });
+        refs.renderedChangesCount = 0;
+      }
+      for (let i = refs.renderedChangesCount; i < snap.changes.length; i++) {
+        this.appendChangeRow(refs.fileListEl, snap.changes[i]);
+      }
+      refs.renderedChangesCount = snap.changes.length;
+    }
+
+    refs.syncBtnEl.disabled = snap.running;
+    refs.syncBtnEl.setText(snap.running ? "Syncing..." : "Sync now");
+  }
+
+  private render(): void {
     const snap = this.host.getSnapshot();
     const overwrites = this.host.getRecentOverwrites();
     const device = this.host.getDeviceConfig();
     const hasToken = this.host.hasToken();
     const configured = this.host.isConfigured();
     const pubBlocked = snap.publicRepoBlocked || this.host.isPublicRepoBlocked();
+
+    const isNormalSyncView = configured && !pubBlocked && snap.stage !== "first-sync-choice";
+    if (isNormalSyncView && this.activeSyncDom) {
+      const nextSig = this.computeActiveSyncSignature(snap, overwrites);
+      if (this.activeSyncDom.signature === nextSig) {
+        this.updateActiveSyncInPlace(this.activeSyncDom, snap);
+        return;
+      }
+    }
+
+    const { contentEl } = this;
+    contentEl.empty();
+    this.activeSyncDom = null;
+
+    const root = contentEl.createDiv({ cls: "vr-modal" });
 
     // ─── 1. Topology Strip: [ Device ] ⇄ [ 🔒 owner/repo ] ───
     const topo = root.createDiv({ cls: "vr-topo-bar" });
@@ -145,7 +244,7 @@ export class SyncPulseModal extends Modal {
     const lockIcon = repoPill.createSpan({ attr: { "aria-hidden": "true" } });
     setIcon(lockIcon, "shield-check");
     const repoText = !configured
-      ? "Zero-Trust Setup"
+      ? "Zero-Trust setup"
       : this.host.isCustomBranchLocked()
         ? `${this.host.getRepoLabel()}:${this.host.getBranchLabel()}`
         : this.host.getRepoLabel();
@@ -158,16 +257,16 @@ export class SyncPulseModal extends Modal {
       const box = root.createDiv({ cls: "vr-stage-box" });
       box.createDiv({
         cls: "vr-status-row",
-        text: "Manual Zero-Trust Configuration"
+        text: "Manual Zero-Trust configuration"
       });
       box.createDiv({
         cls: "vr-qr-caption",
-        text: "Outbound traffic is pinned strictly to https://api.github.com/repos/<owner>/<repo> (Private only)."
+        text: "Outbound traffic is pinned strictly to https://api.github.com/repos/<owner>/<repo> (private only)."
       });
 
       box.createEl("label", {
         cls: "vr-field-label",
-        text: "Private Repository",
+        text: "Private repository",
         attr: { for: "vr-zt-repo-input" }
       });
       const repoInput = box.createEl("input", {
@@ -191,12 +290,12 @@ export class SyncPulseModal extends Modal {
         armedRow.createSpan({
           text:
             device.tokenPersistence === "session-ram"
-              ? "✓ Token armed in Session RAM (write-only)"
+              ? "✓ Token armed in session RAM (write-only)"
               : "✓ Token armed on device (write-only)"
         });
         const clearBtn = armedRow.createEl("button", {
           cls: "vr-btn vr-btn-sm",
-          text: "Wipe Token"
+          text: "Wipe token"
         });
         clearBtn.addEventListener("click", () => {
           this.host.wipeToken();
@@ -205,10 +304,10 @@ export class SyncPulseModal extends Modal {
       } else {
         box.createEl("label", {
           cls: "vr-field-label",
-          text: "Single-Repo Token (Write-only)",
+          text: "Single-repo token (write-only)",
           attr: { for: "vr-zt-pat-input" }
         });
-        patInput = box.createEl("input", {
+        const createdPatInput = box.createEl("input", {
           cls: "vr-pair-input",
           attr: {
             id: "vr-zt-pat-input",
@@ -218,15 +317,16 @@ export class SyncPulseModal extends Modal {
             spellcheck: "false"
           }
         });
-        patInput.value = this.draftPat;
-        patInput.addEventListener("input", () => {
-          this.draftPat = patInput!.value;
+        patInput = createdPatInput;
+        createdPatInput.value = this.draftPat;
+        createdPatInput.addEventListener("input", () => {
+          this.draftPat = createdPatInput.value;
         });
       }
 
       box.createEl("label", {
         cls: "vr-field-label",
-        text: "Token Storage Mode",
+        text: "Token storage mode",
         attr: { for: "vr-zt-mode-select" }
       });
       const modeSelect = box.createEl("select", {
@@ -235,11 +335,11 @@ export class SyncPulseModal extends Modal {
       });
       modeSelect.createEl("option", {
         value: "device-local",
-        text: "Store token on this device (never in Vault)"
+        text: "Store token on this device (never in vault)"
       });
       modeSelect.createEl("option", {
         value: "session-ram",
-        text: "Session RAM only (wipes when Obsidian closes)"
+        text: "Session RAM only (wipes on close)"
       });
       modeSelect.value = this.draftPersistence;
       modeSelect.addEventListener("change", () => {
@@ -249,29 +349,10 @@ export class SyncPulseModal extends Modal {
       const footer = root.createDiv({ cls: "vr-footer" });
       const armBtn = footer.createEl("button", {
         cls: "vr-btn vr-btn-accent vr-btn-main",
-        text: "Arm & Sync"
+        text: "Arm & sync"
       });
-      armBtn.addEventListener("click", async () => {
-        const slug = parseRepoSlug(this.draftRepo);
-        if (!slug) {
-          new Notice("Enter a valid owner/repo repository slug.");
-          return;
-        }
-        if (!hasToken && !this.draftPat.trim()) {
-          new Notice("Paste your Fine-grained Single-Repo PAT.");
-          return;
-        }
-        const secretToArm = hasToken ? null : this.draftPat.trim();
-        this.draftPat = "";
-        if (patInput) {
-          patInput.value = "";
-        }
-        await this.host.configureManualCredentials(
-          slug.normalized,
-          secretToArm,
-          this.draftPersistence
-        );
-        void this.host.triggerSyncFromModal();
+      armBtn.addEventListener("click", () => {
+        void this.handleArmAndSync(hasToken, patInput);
       });
 
       const settingsBtn = footer.createEl("button", {
@@ -291,15 +372,15 @@ export class SyncPulseModal extends Modal {
       const dHead = danger.createDiv({ cls: "vr-danger-title" });
       const alertIcon = dHead.createSpan({ attr: { "aria-hidden": "true" } });
       setIcon(alertIcon, "octagon-alert");
-      dHead.createSpan({ text: "Zero-Trust Lock: Non-Private Repository Blocked" });
+      dHead.createSpan({ text: "Non-private repository blocked" });
       danger.createDiv({
         cls: "vr-danger-desc",
-        text: `'${this.host.getRepoLabel()}' is NOT Private. Zero-Trust Edition permanently forbids syncing notes to public repositories. Switch the repository to Private on GitHub first.`
+        text: `'${this.host.getRepoLabel()}' is not private. Zero-Trust Edition permanently forbids syncing notes to public repositories. Switch the repository to Private on GitHub first.`
       });
       const footer = root.createDiv({ cls: "vr-footer" });
       const setBtn = footer.createEl("button", {
         cls: "vr-btn vr-btn-main",
-        text: "Open Settings"
+        text: "Open settings"
       });
       setBtn.addEventListener("click", () => {
         this.close();
@@ -322,7 +403,7 @@ export class SyncPulseModal extends Modal {
         text: `First sync check (${snap.firstSyncConflicts.length} differing note${snap.firstSyncConflicts.length > 1 ? "s" : ""})`
       });
       gBody.createDiv({
-        text: "Both this Vault and GitHub already contain notes with the same name. Choose which copy wins for this first sync (replaced local copies move safely to Obsidian Trash):"
+        text: "Both this vault and GitHub already contain notes with the same name. Choose which copy wins for this first sync (replaced local copies move safely to Trash):"
       });
 
       const sampleList = root.createDiv({ cls: "vr-file-list" });
@@ -335,7 +416,7 @@ export class SyncPulseModal extends Modal {
       const footer = root.createDiv({ cls: "vr-footer" });
       const cloudBtn = footer.createEl("button", {
         cls: "vr-btn vr-btn-accent vr-btn-main",
-        text: "Use Cloud Version"
+        text: "Use cloud version"
       });
       cloudBtn.addEventListener("click", () => {
         void this.host.triggerSyncFromModal("prefer-cloud");
@@ -343,7 +424,7 @@ export class SyncPulseModal extends Modal {
 
       const localBtn = footer.createEl("button", {
         cls: "vr-btn vr-btn-main",
-        text: "Push This Device"
+        text: "Push this device"
       });
       localBtn.addEventListener("click", () => {
         void this.host.triggerSyncFromModal("prefer-local");
@@ -358,19 +439,41 @@ export class SyncPulseModal extends Modal {
 
     const stepsRow = stageBox.createDiv({ cls: "vr-stage-steps" });
     const rank = this.stageRank(snap.stage);
-    this.renderStageLabel(stepsRow, "Check", 1, rank, snap.running);
-    this.renderStageLabel(stepsRow, "Sync", 2, rank, snap.running);
-    this.renderStageLabel(stepsRow, "Saved", 3, rank, snap.running);
+    const step1 = this.renderStageLabel(stepsRow, "Check", 1, rank, snap.running);
+    const step2 = this.renderStageLabel(stepsRow, "Sync", 2, rank, snap.running);
+    const step3 = this.renderStageLabel(stepsRow, "Saved", 3, rank, snap.running);
 
-    const track = stageBox.createDiv({ cls: "vr-track" });
-    const fill = track.createDiv({ cls: "vr-track-fill" });
-    const ratio = snap.progressRatio !== null ? Math.max(0.04, Math.min(1, snap.progressRatio)) : 0;
-    fill.style.transform = `scaleX(${ratio.toFixed(3)})`;
+    const pct = snap.progressRatio !== null ? Math.round(Math.max(4, Math.min(100, snap.progressRatio * 100))) : 0;
+    const track = stageBox.createDiv({
+      cls: "vr-track",
+      attr: {
+        role: "progressbar",
+        "aria-valuemin": "0",
+        "aria-valuemax": "100",
+        "aria-valuenow": String(pct)
+      }
+    });
+    const svgTrack = track.createSvg("svg", {
+      cls: "vr-track-svg",
+      attr: {
+        viewBox: "0 0 100 4",
+        preserveAspectRatio: "none",
+        "aria-hidden": "true"
+      }
+    });
+    const fillRect = svgTrack.createSvg("rect", {
+      cls: "vr-track-fill",
+      attr: {
+        x: "0",
+        y: "0",
+        width: String(pct),
+        height: "4"
+      }
+    });
 
     const statusRow = stageBox.createDiv({ cls: "vr-status-row" });
-    statusRow.createSpan({ text: snap.statusLine });
+    const statusTextEl = statusRow.createSpan({ text: snap.statusLine });
 
-    // ─── Cross-OS Case-Collision & Oversized File Advisories ───
     if (snap.caseCollisionPaths.length > 0) {
       const warn = root.createDiv({ cls: "vr-advisory" });
       const wIcon = warn.createSpan({ cls: "vr-adv-icon", attr: { "aria-hidden": "true" } });
@@ -389,25 +492,17 @@ export class SyncPulseModal extends Modal {
       });
     }
 
-    // ─── 3. Calm Changed File Feed ───
+    // ─── 3. Incremental Changed File Feed ───
+    const fileListWrapEl = root.createDiv();
+    let fileListEl: HTMLElement | null = null;
     if (snap.changes.length > 0) {
-      const list = root.createDiv({ cls: "vr-file-list" });
+      fileListEl = fileListWrapEl.createDiv({ cls: "vr-file-list" });
       for (const ch of snap.changes) {
-        const row = list.createDiv({ cls: "vr-file-row" });
-        const sym = ch.kind === "pull" ? "↓" : ch.kind === "push" ? "↑" : "−";
-        const badgeCls =
-          ch.kind === "pull" ? "is-pull" : ch.kind === "push" ? "is-push" : "is-del";
-        row.createSpan({ cls: `vr-file-badge ${badgeCls}`, text: sym });
-        row.createSpan({ cls: "vr-file-path", text: ch.path });
-        if (ch.kind === "trash") {
-          row.createSpan({ cls: "vr-file-note", text: "in Trash" });
-        } else if (ch.kind === "delete-remote") {
-          row.createSpan({ cls: "vr-file-note", text: "removed" });
-        }
+        this.appendChangeRow(fileListEl, ch);
       }
     }
 
-    // ─── 4. Plain-English Restore Bar (Zero External Browser Calls) ───
+    // ─── 4. Restore Bar (Zero External Browser Calls) ───
     if (overwrites.length > 0) {
       const owWrap = root.createDiv({ cls: "vr-overwrite-list" });
       owWrap.createDiv({
@@ -430,17 +525,8 @@ export class SyncPulseModal extends Modal {
           text: isBusy ? "..." : "Restore"
         });
         undoBtn.disabled = isBusy || snap.running;
-        undoBtn.addEventListener("click", async () => {
-          this.userPinnedOpen = true;
-          this.cancelAutoClose();
-          this.busyUndoId = rec.id;
-          this.render();
-          try {
-            await this.host.handleUndoOverwrite(rec.id);
-          } finally {
-            this.busyUndoId = null;
-            this.render();
-          }
+        undoBtn.addEventListener("click", () => {
+          void this.handleUndo(rec.id);
         });
 
         const dismissBtn = btns.createEl("button", {
@@ -470,7 +556,7 @@ export class SyncPulseModal extends Modal {
     const footer = root.createDiv({ cls: "vr-footer" });
     const syncBtn = footer.createEl("button", {
       cls: "vr-btn vr-btn-accent vr-btn-main",
-      text: snap.running ? "Syncing..." : "Sync Now"
+      text: snap.running ? "Syncing..." : "Sync now"
     });
     syncBtn.disabled = snap.running;
     syncBtn.addEventListener("click", () => {
@@ -478,6 +564,52 @@ export class SyncPulseModal extends Modal {
       this.cancelAutoClose();
       void this.host.triggerSyncFromModal();
     });
+
+    this.activeSyncDom = {
+      signature: this.computeActiveSyncSignature(snap, overwrites),
+      linkIconEl: linkIcon,
+      stageBoxEl: stageBox,
+      stageStepEls: [step1, step2, step3],
+      trackWrapEl: track,
+      trackFillRectEl: fillRect,
+      statusTextEl,
+      fileListWrapEl,
+      fileListEl,
+      renderedChangesCount: snap.changes.length,
+      syncBtnEl: syncBtn
+    };
+  }
+
+  private async handleArmAndSync(hasToken: boolean, patInput: HTMLInputElement | null): Promise<void> {
+    const slug = parseRepoSlug(this.draftRepo);
+    if (!slug) {
+      new Notice("Enter a valid owner/repo repository slug.");
+      return;
+    }
+    if (!hasToken && !this.draftPat.trim()) {
+      new Notice("Paste your fine-grained single-repo PAT.");
+      return;
+    }
+    const secretToArm = hasToken ? null : this.draftPat.trim();
+    this.draftPat = "";
+    if (patInput) {
+      patInput.value = "";
+    }
+    await this.host.configureManualCredentials(slug.normalized, secretToArm, this.draftPersistence);
+    void this.host.triggerSyncFromModal();
+  }
+
+  private async handleUndo(overwriteId: string): Promise<void> {
+    this.userPinnedOpen = true;
+    this.cancelAutoClose();
+    this.busyUndoId = overwriteId;
+    this.render();
+    try {
+      await this.host.handleUndoOverwrite(overwriteId);
+    } finally {
+      this.busyUndoId = null;
+      this.render();
+    }
   }
 
   private stageRank(stage: SyncSnapshot["stage"]): number {
@@ -501,12 +633,13 @@ export class SyncPulseModal extends Modal {
     stepNum: number,
     rank: number,
     running: boolean
-  ): void {
+  ): HTMLElement {
     const isCurrent = running && rank === stepNum;
     const isReached = rank >= stepNum;
     const cls = `vr-stage-step${isReached ? " is-reached" : ""}${isCurrent ? " is-current" : ""}`;
     const el = parent.createSpan({ cls });
     el.createSpan({ cls: "vr-step-dot" });
     el.createSpan({ text: label });
+    return el;
   }
 }

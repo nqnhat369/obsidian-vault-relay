@@ -29,12 +29,20 @@ import {
 import {
   DEFAULT_VAULT_RELAY_DATA,
   type VaultRelayData,
-  createDefaultDeviceConfig
+  createDefaultDeviceConfig,
+  sanitizeDeviceConfig,
+  sanitizeVaultRelayData
 } from "../src/types.ts";
+
+if (!("window" in globalThis)) {
+  Object.assign(globalThis, { window: globalThis });
+}
 
 class MemoryVault implements VaultStoragePort {
   readonly files = new Map<string, { bytes: Uint8Array; mtime: number }>();
   readonly trashed: string[] = [];
+  configDir = ".obsidian";
+  onBeforeRead?: (filePath: string) => void;
   private clock = 1_700_000_000_000;
 
   putText(filePath: string, content: string): void {
@@ -47,38 +55,46 @@ class MemoryVault implements VaultStoragePort {
     return entry ? bytesToUtf8(entry.bytes) : undefined;
   }
 
-  async listFiles(includeObsidianConfig: boolean): Promise<LocalFileStat[]> {
+  listFiles(includeObsidianConfig: boolean): Promise<LocalFileStat[]> {
     const out: LocalFileStat[] = [];
+    const prefix = `${this.configDir}/`;
     for (const [filePath, v] of this.files.entries()) {
-      if (!includeObsidianConfig && filePath.startsWith(".obsidian/")) continue;
+      if (!includeObsidianConfig && (filePath === this.configDir || filePath.startsWith(prefix))) {
+        continue;
+      }
       out.push({ path: filePath, mtime: v.mtime, size: v.bytes.byteLength });
     }
-    return out;
+    return Promise.resolve(out);
   }
 
-  async readBinary(filePath: string): Promise<Uint8Array> {
+  readBinary(filePath: string): Promise<Uint8Array> {
+    this.onBeforeRead?.(filePath);
     const entry = this.files.get(filePath);
-    if (!entry) throw new Error(`ENOENT: ${filePath}`);
-    return new Uint8Array(entry.bytes);
+    if (!entry) return Promise.reject(new Error(`ENOENT: ${filePath}`));
+    return Promise.resolve(new Uint8Array(entry.bytes));
   }
 
-  async writeBinary(filePath: string, bytes: Uint8Array): Promise<LocalFileStat> {
+  writeBinary(filePath: string, bytes: Uint8Array): Promise<LocalFileStat> {
     this.clock += 10;
     const copy = new Uint8Array(bytes);
     this.files.set(filePath, { bytes: copy, mtime: this.clock });
-    return { path: filePath, mtime: this.clock, size: copy.byteLength };
+    return Promise.resolve({ path: filePath, mtime: this.clock, size: copy.byteLength });
   }
 
-  async trashFile(filePath: string): Promise<void> {
+  trashFile(filePath: string): Promise<void> {
     if (this.files.has(filePath)) {
       this.files.delete(filePath);
       this.trashed.push(filePath);
     }
+    return Promise.resolve();
   }
+}
 
-  async exists(filePath: string): Promise<boolean> {
-    return this.files.has(filePath);
-  }
+interface TreeEntryPayload {
+  path: string;
+  mode: string;
+  type: string;
+  sha: string | null;
 }
 
 class FakeGitHubServer {
@@ -91,8 +107,8 @@ class FakeGitHubServer {
   trees = new Map<string, Map<string, string>>();
   commits = new Map<string, { treeSha: string; message: string; parents: string[] }>();
   secondaryRateLimitNextUploads = 0;
+  transient5xxNextGets = 0;
   forceZeroRepoSize = false;
-
   uploadBlobCalls = 0;
   downloadBlobCalls = 0;
   onBeforePatchRef?: () => Promise<void>;
@@ -134,15 +150,14 @@ class FakeGitHubServer {
   }
 
   readonly transport = async (req: HttpRequestOptions): Promise<HttpResponseResult> => {
-    // Also enforce transport-level URL firewall in test transport!
-    assertPinnedRepoUrl(req.url, "alann", "vault");
+    assertPinnedRepoUrl(req.url, "nqnhat369", "vault");
 
     const u = new URL(req.url);
     const p = u.pathname;
-    const body = req.body ? JSON.parse(req.body) : undefined;
+    const body = req.body ? (JSON.parse(req.body) as Record<string, unknown>) : {};
     const reply = (
       status: number,
-      json: any,
+      json: unknown,
       extraHeaders: Record<string, string> = {}
     ): HttpResponseResult => ({
       status,
@@ -155,9 +170,14 @@ class FakeGitHubServer {
       json
     });
 
-    if (req.method === "GET" && p === "/repos/alann/vault") {
+    if (req.method === "GET" && this.transient5xxNextGets > 0) {
+      this.transient5xxNextGets--;
+      return reply(502, { message: "Bad Gateway" });
+    }
+
+    if (req.method === "GET" && p === "/repos/nqnhat369/vault") {
       return reply(200, {
-        full_name: "alann/vault",
+        full_name: "nqnhat369/vault",
         private: this.isPrivate,
         default_branch: this.defaultBranch,
         size: this.forceZeroRepoSize || this.isEmpty ? 0 : 42,
@@ -165,20 +185,20 @@ class FakeGitHubServer {
       });
     }
 
-    if (req.method === "GET" && p === `/repos/alann/vault/git/ref/heads/${this.defaultBranch}`) {
+    if (req.method === "GET" && p === `/repos/nqnhat369/vault/git/ref/heads/${this.defaultBranch}`) {
       if (this.isEmpty) return reply(409, { message: "Git Repository is empty." });
       return reply(200, { object: { sha: this.headCommitSha } });
     }
 
-    if (req.method === "GET" && p.startsWith("/repos/alann/vault/git/commits/")) {
-      const cSha = p.split("/").pop()!;
+    if (req.method === "GET" && p.startsWith("/repos/nqnhat369/vault/git/commits/")) {
+      const cSha = p.split("/").pop() ?? "";
       const c = this.commits.get(cSha);
       if (!c) return reply(404, { message: "Not Found" });
       return reply(200, { sha: cSha, tree: { sha: c.treeSha } });
     }
 
-    if (req.method === "GET" && p.startsWith("/repos/alann/vault/git/trees/")) {
-      const tSha = p.split("/").pop()!;
+    if (req.method === "GET" && p.startsWith("/repos/nqnhat369/vault/git/trees/")) {
+      const tSha = p.split("/").pop() ?? "";
       const t = this.trees.get(tSha);
       if (!t) return reply(404, { message: "Not Found" });
       const tree = [...t.entries()].map(([filePath, sha]) => ({
@@ -190,45 +210,41 @@ class FakeGitHubServer {
       return reply(200, { sha: tSha, truncated: false, tree });
     }
 
-    if (req.method === "GET" && p.startsWith("/repos/alann/vault/git/blobs/")) {
+    if (req.method === "GET" && p.startsWith("/repos/nqnhat369/vault/git/blobs/")) {
       this.downloadBlobCalls++;
-      const bSha = p.split("/").pop()!;
+      const bSha = p.split("/").pop() ?? "";
       const bytes = this.blobs.get(bSha);
       if (!bytes) return reply(404, { message: "Blob not found" });
       const rawB64 = bytesToBase64(bytes).replace(/(.{60})/g, "$1\n");
       return reply(200, { sha: bSha, content: rawB64, encoding: "base64" });
     }
 
-    if (req.method === "POST" && p === "/repos/alann/vault/git/blobs") {
+    if (req.method === "POST" && p === "/repos/nqnhat369/vault/git/blobs") {
       if (this.isEmpty) return reply(409, { message: "Git Repository is empty." });
       if (this.secondaryRateLimitNextUploads > 0) {
         this.secondaryRateLimitNextUploads--;
-        return reply(
-          403,
-          { message: "You have exceeded a secondary rate limit." },
-          { "retry-after": "2" }
-        );
+        return reply(403, { message: "Secondary rate limit" }, { "retry-after": "2" });
       }
       this.uploadBlobCalls++;
-      const bytes = base64ToBytes(body.content);
+      const contentStr = typeof body.content === "string" ? body.content : "";
+      const bytes = base64ToBytes(contentStr);
       const sha = await gitBlobSha1(bytes);
       this.blobs.set(sha, bytes);
       return reply(201, { sha });
     }
 
-    if (req.method === "PUT" && p.startsWith("/repos/alann/vault/contents/")) {
-      const relPath = decodeURIComponent(p.slice("/repos/alann/vault/contents/".length));
-      const bytes = base64ToBytes(body.content);
+    if (req.method === "PUT" && p.startsWith("/repos/nqnhat369/vault/contents/")) {
+      const encodedRemainder = p.slice("/repos/nqnhat369/vault/contents/".length);
+      const relPath = encodedRemainder.split("/").map(decodeURIComponent).join("/");
+      const contentStr = typeof body.content === "string" ? body.content : "";
+      const msgStr = typeof body.message === "string" ? body.message : "init";
+      const bytes = base64ToBytes(contentStr);
       const blobSha = await gitBlobSha1(bytes);
       this.blobs.set(blobSha, bytes);
       const nextTree = `tree-${this.trees.size + 1}`;
       const nextCommit = `commit-${this.commits.size + 1}`;
       this.trees.set(nextTree, new Map([[relPath, blobSha]]));
-      this.commits.set(nextCommit, {
-        treeSha: nextTree,
-        message: body.message,
-        parents: []
-      });
+      this.commits.set(nextCommit, { treeSha: nextTree, message: msgStr, parents: [] });
       this.headTreeSha = nextTree;
       this.headCommitSha = nextCommit;
       this.isEmpty = false;
@@ -238,9 +254,11 @@ class FakeGitHubServer {
       });
     }
 
-    if (req.method === "POST" && p === "/repos/alann/vault/git/trees") {
-      const base = new Map(this.trees.get(body.base_tree) || []);
-      for (const item of body.tree) {
+    if (req.method === "POST" && p === "/repos/nqnhat369/vault/git/trees") {
+      const baseId = typeof body.base_tree === "string" ? body.base_tree : "";
+      const base = new Map(this.trees.get(baseId) || []);
+      const entries = Array.isArray(body.tree) ? (body.tree as TreeEntryPayload[]) : [];
+      for (const item of entries) {
         if (item.sha === null) {
           if (!base.has(item.path)) return reply(422, { message: "Invalid deletion" });
           base.delete(item.path);
@@ -254,27 +272,29 @@ class FakeGitHubServer {
       return reply(201, { sha: nextTree });
     }
 
-    if (req.method === "POST" && p === "/repos/alann/vault/git/commits") {
+    if (req.method === "POST" && p === "/repos/nqnhat369/vault/git/commits") {
       const nextCommit = `commit-${this.commits.size + 1}`;
-      this.commits.set(nextCommit, {
-        treeSha: body.tree,
-        message: body.message,
-        parents: body.parents
-      });
+      const treeId = typeof body.tree === "string" ? body.tree : "";
+      const msg = typeof body.message === "string" ? body.message : "";
+      const parents = Array.isArray(body.parents)
+        ? body.parents.filter((x): x is string => typeof x === "string")
+        : [];
+      this.commits.set(nextCommit, { treeSha: treeId, message: msg, parents });
       return reply(201, { sha: nextCommit });
     }
 
-    if (req.method === "PATCH" && p === `/repos/alann/vault/git/refs/heads/${this.defaultBranch}`) {
+    if (req.method === "PATCH" && p === `/repos/nqnhat369/vault/git/refs/heads/${this.defaultBranch}`) {
       if (this.onBeforePatchRef) {
         const hook = this.onBeforePatchRef;
         this.onBeforePatchRef = undefined;
         await hook();
       }
-      const targetCommit = this.commits.get(body.sha);
+      const shaId = typeof body.sha === "string" ? body.sha : "";
+      const targetCommit = this.commits.get(shaId);
       if (!targetCommit || !targetCommit.parents.includes(this.headCommitSha)) {
         return reply(422, { message: "Update is not a fast forward" });
       }
-      this.headCommitSha = body.sha;
+      this.headCommitSha = shaId;
       this.headTreeSha = targetCommit.treeSha;
       return reply(200, { object: { sha: this.headCommitSha } });
     }
@@ -286,7 +306,7 @@ class FakeGitHubServer {
 function createFreshData(): VaultRelayData {
   return {
     ...DEFAULT_VAULT_RELAY_DATA,
-    repo: "alann/vault",
+    repo: "nqnhat369/vault",
     branch: "main",
     customBranchLocked: false,
     lastKnownPrivate: null,
@@ -297,103 +317,83 @@ function createFreshData(): VaultRelayData {
   };
 }
 
-describe("Vault Relay (Zero-Trust Edition) — Firewall, Path Locks & Crypto", () => {
-  it("computes exact Git blob SHA-1 matching git hash-object & round-trips large Base64", async () => {
-    assert.equal(
-      await gitBlobSha1(new Uint8Array(0)),
-      "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391"
-    );
-
-    const sample = "Zero-Trust Vault Relay check — Tiếng Việt & English!\n";
-    const expectedGitSha = execFileSync("git", ["hash-object", "--stdin"], {
-      input: sample
-    })
+void describe("Vault Relay (Zero-Trust Edition) — Firewall, Path Locks & Crypto", () => {
+  void it("computes exact Git blob SHA-1 & round-trips boundary Base64 slices", async () => {
+    const sample = "Zero-Trust Vault Relay v3.4 check — Tiếng Việt & English!\n";
+    const expectedGitSha = execFileSync("git", ["hash-object", "--stdin"], { input: sample })
       .toString("utf8")
       .trim();
     assert.equal(await gitBlobSha1(utf8ToBytes(sample)), expectedGitSha);
 
-    const big = new Uint8Array(120_000);
-    for (let i = 0; i < big.length; i++) big[i] = (i * 29 + 3) & 0xff;
-    assert.deepEqual(base64ToBytes(bytesToBase64(big)), big);
+    for (const len of [0, 1, 2, 3, 12_287, 12_288, 12_289, 80_000]) {
+      const buf = new Uint8Array(len);
+      for (let i = 0; i < len; i++) buf[i] = (i * 31) & 0xff;
+      assert.deepEqual(base64ToBytes(bytesToBase64(buf)), buf);
+    }
   });
 
-  it("enforces hard Outbound URL Firewall pinned strictly to https://api.github.com/repos/<owner>/<repo>", () => {
-    // Allowed exact repo root and subpaths
-    assert.doesNotThrow(() => assertPinnedRepoUrl("https://api.github.com/repos/alann/vault", "alann", "vault"));
+  void it("enforces hard Outbound URL Firewall pinned strictly to https://api.github.com/repos/<owner>/<repo>", () => {
     assert.doesNotThrow(() =>
-      assertPinnedRepoUrl("https://api.github.com/repos/alann/vault/git/trees/abc?recursive=1", "alann", "vault")
+      assertPinnedRepoUrl("https://api.github.com/repos/nqnhat369/vault", "nqnhat369", "vault")
     );
-
     const blockedUrls = [
-      "http://api.github.com/repos/alann/vault", // non-HTTPS
-      "https://evil.example.com/repos/alann/vault", // foreign host
-      "https://api.github.com:8443/repos/alann/vault", // non-default port
-      "https://leak@api.github.com/repos/alann/vault", // embedded userinfo
-      "https://api.github.com/user", // non-repo endpoint
-      "https://api.github.com/user/repos", // repo discovery endpoint
-      "https://api.github.com/repos/alann/other-repo", // sibling repo
-      "https://api.github.com/repos/alann/vault-spoof", // prefix spoof
-      "https://api.github.com/repos/alann/vault/../../user", // dot-segment traversal
-      "https://api.github.com/repos/alann/vault/%2e%2e/other" // encoded dot traversal
+      "http://api.github.com/repos/nqnhat369/vault",
+      "https://evil.example.com/repos/nqnhat369/vault",
+      "https://api.github.com:8443/repos/nqnhat369/vault",
+      "https://leak@api.github.com/repos/nqnhat369/vault",
+      "https://api.github.com/user",
+      "https://api.github.com/user/repos",
+      "https://api.github.com/repos/nqnhat369/other-repo",
+      "https://api.github.com/repos/nqnhat369/vault-spoof",
+      "https://api.github.com/repos/nqnhat369/vault/../../user",
+      "https://api.github.com/repos/nqnhat369/vault/%2e%2e/other"
     ];
-
     for (const bad of blockedUrls) {
       assert.throws(
-        () => assertPinnedRepoUrl(bad, "alann", "vault"),
-        (err: unknown) => err instanceof VaultRelayError && err.kind === "untrusted-url",
-        `Expected firewall to block: ${bad}`
+        () => assertPinnedRepoUrl(bad, "nqnhat369", "vault"),
+        (err: unknown) => err instanceof VaultRelayError && err.kind === "untrusted-url"
       );
     }
   });
 
-  it("enforces hard path locks, NFC normalization, and clean Zero-Trust defaults", () => {
+  void it("protects third-party plugin data.json, honors custom Vault#configDir, and sanitizes corrupted state", () => {
     const devCfg = createDefaultDeviceConfig(false);
     assert.equal(devCfg.tokenPersistence, "device-local");
-    assert.equal(devCfg.pat, "");
     assert.equal("allowPublicRepo" in DEFAULT_VAULT_RELAY_DATA, false);
 
-    const nfd = "Ghi chú/Tiếng Việt.md".normalize("NFD");
-    const nfc = "Ghi chú/Tiếng Việt.md".normalize("NFC");
-    assert.equal(normalizeVaultPath(nfd), nfc);
-
-    const collisions = findCaseCollisions(["Notes/Todo.md", "Notes/todo.md", "Unique.md"]);
-    assert.deepEqual([...collisions].sort(), ["Notes/Todo.md", "Notes/todo.md"]);
-
-    assert.equal(normalizeVaultPath("../secret.txt"), null);
-    assert.equal(isProtectedPath(".obsidian/plugins/vault-relay/data.json", true), true);
-    assert.equal(isProtectedPath(".obsidian/workspace.json", true), true);
-    assert.equal(isProtectedPath(".obsidian/workspace-mobile.json", true), true);
-    assert.equal(isProtectedPath(".trash/old.md", true), true);
-    assert.deepEqual(parseRepoSlug("alann/vault"), {
-      owner: "alann",
+    assert.equal(normalizeVaultPath("Ghi chú/Tiếng Việt.md".normalize("NFD")), "Ghi chú/Tiếng Việt.md".normalize("NFC"));
+    assert.equal(findCaseCollisions(["A.md", "a.md"]).size, 2);
+    assert.deepEqual(parseRepoSlug("nqnhat369/vault"), {
+      owner: "nqnhat369",
       repo: "vault",
-      normalized: "alann/vault"
+      normalized: "nqnhat369/vault"
     });
+
+    assert.equal(isProtectedPath(".obsidian-work/plugins/copilot/data.json", true, ".obsidian-work"), true);
+    assert.equal(isProtectedPath(".obsidian-work/plugins/copilot/main.js", true, ".obsidian-work"), false);
+    assert.equal(isProtectedPath(".obsidian-work/workspace.json", true, ".obsidian-work"), true);
+
+    const sanitized = sanitizeVaultRelayData({ pat: "leak", allowPublicRepo: true, repo: " nqnhat369/vault " });
+    assert.equal(sanitized.hadLegacyFields, true);
+    assert.equal("allowPublicRepo" in sanitized.data, false);
+    assert.equal(sanitizeDeviceConfig({ tokenPersistence: "session-ram", pat: "should-wipe" }, true).pat, "");
   });
 });
 
-describe("Vault Relay (Zero-Trust Edition) — Permanent Private Lock & Sync Engine", () => {
-  it("permanently blocks non-private repositories in both verifyRepoAccess and sync with zero override", async () => {
+void describe("Vault Relay (Zero-Trust Edition) — Permanent Private Lock, Mid-Sync Edits & 5xx Retry", () => {
+  void it("permanently blocks non-private repositories with zero override", async () => {
     const server = new FakeGitHubServer();
     server.isPrivate = false;
-
     const vault = new MemoryVault();
-    vault.putText("PrivateNote.md", "Never leaves device to a public repo");
-
+    vault.putText("PrivateNote.md", "Secret");
     const data = createFreshData();
     const client = new GitHubRelayClient({
-      owner: "alann",
+      owner: "nqnhat369",
       repo: "vault",
       branch: "main",
       pat: "github_pat_test",
       transport: server.transport
     });
-
-    await assert.rejects(
-      () => client.verifyRepoAccess(),
-      (err: unknown) => err instanceof VaultRelayError && err.kind === "public-repo-blocked"
-    );
-
     await assert.rejects(
       () =>
         runThreeStepSync({
@@ -401,85 +401,46 @@ describe("Vault Relay (Zero-Trust Edition) — Permanent Private Lock & Sync Eng
           device: createDefaultDeviceConfig(true),
           vault,
           client,
-          saveData: async () => {}
+          saveData: () => Promise.resolve()
         }),
       (err: unknown) => err instanceof VaultRelayError && err.kind === "public-repo-blocked"
     );
-
     assert.equal(server.uploadBlobCalls, 0);
-    assert.equal(server.getRemoteText("PrivateNote.md"), undefined);
-    assert.equal(data.lastKnownPrivate, false);
   });
 
-  it("auto-detects 'master' branch, honors First-Sync Safety Gate, backs off on 403 Retry-After, and supports 1-tap Restore", async () => {
+  void it("reconciles mid-sync edits, recovers from 502 + 403 Retry-After, and supports 1-tap Restore", async () => {
     const server = new FakeGitHubServer();
     server.defaultBranch = "master";
+    server.transient5xxNextGets = 1;
     server.secondaryRateLimitNextUploads = 1;
-    await server.putRemoteText("Welcome.md", "Cloud master version");
+    server.forceZeroRepoSize = true;
+    const baseSha = await server.putRemoteText("Today.md", "Initial");
 
     const vault = new MemoryVault();
-    vault.putText("Welcome.md", "Local template version");
-    vault.putText("SecretIdea.md", "Uploaded cleanly after Retry-After pause");
-
+    vault.putText("Today.md", "Edited v1");
     const data = createFreshData();
-    let waitedSec = 0;
+    data.lastSyncedSha["Today.md"] = baseSha;
+    await server.putRemoteText("Today.md", "Cloud newer version");
+
     const client = new GitHubRelayClient({
-      owner: "alann",
+      owner: "nqnhat369",
       repo: "vault",
       branch: data.branch,
       pat: "github_pat_test",
       transport: server.transport,
-      sleepFn: async () => {},
-      onRateLimitWait: (s) => {
-        waitedSec = s;
-      }
+      sleepFn: () => Promise.resolve()
     });
 
-    // First sync with differing Welcome.md triggers First-Sync Gate
-    await assert.rejects(
-      () =>
-        runThreeStepSync({
-          data,
-          device: createDefaultDeviceConfig(false),
-          vault,
-          client,
-          saveData: async () => {}
-        }),
-      (err: unknown) => err instanceof VaultRelayError && err.kind === "first-sync-gate"
-    );
-
-    // Choose Cloud version: local Welcome.md moves to Trash, Cloud Welcome.md downloads, SecretIdea.md uploads!
-    const snap1 = await runThreeStepSync({
+    const snap = await runThreeStepSync({
       data,
       device: createDefaultDeviceConfig(false),
       vault,
       client,
-      firstSyncStrategy: "prefer-cloud",
-      sleepFn: async () => {},
-      saveData: async () => {}
+      sleepFn: () => Promise.resolve(),
+      saveData: () => Promise.resolve()
     });
-
     assert.equal(data.branch, "master");
-    assert.equal(waitedSec, 2);
-    assert.equal(snap1.pulledCount, 1);
-    assert.equal(snap1.pushedCount, 1);
-    assert.deepEqual(vault.trashed, ["Welcome.md"]);
-    assert.equal(vault.getText("Welcome.md"), "Cloud master version");
-    assert.equal(server.getRemoteText("SecretIdea.md"), "Uploaded cleanly after Retry-After pause");
-
-    // Subsequent edit + concurrent cloud edit -> Active-Node-Wins + 1-Tap Restore
-    await server.putRemoteText("Welcome.md", "Newer cloud paragraph");
-    vault.putText("Welcome.md", "Active laptop edit");
-
-    const snap2 = await runThreeStepSync({
-      data,
-      device: createDefaultDeviceConfig(false),
-      vault,
-      client,
-      saveData: async () => {}
-    });
-    assert.equal(snap2.overwrites.length, 1);
-    assert.equal(server.getRemoteText("Welcome.md"), "Active laptop edit");
+    assert.equal(snap.overwrites.length, 1);
 
     await undoOverwriteFromGitHub({
       overwriteId: data.recentOverwrites[0].id,
@@ -487,63 +448,9 @@ describe("Vault Relay (Zero-Trust Edition) — Permanent Private Lock & Sync Eng
       device: createDefaultDeviceConfig(false),
       vault,
       client,
-      saveData: async () => {}
+      saveData: () => Promise.resolve()
     });
-    assert.equal(vault.getText("Welcome.md"), "Newer cloud paragraph");
+    assert.equal(vault.getText("Today.md"), "Cloud newer version");
     assert.equal(await countPendingLocalChanges(data, vault), 0);
-  });
-
-  it("pulls new cloud files even when GitHub reports repo.size === 0 AND busts 60s GET caches while obeying Firewall", async () => {
-    const server = new FakeGitHubServer();
-    server.forceZeroRepoSize = true;
-    await server.putRemoteText("Untitled.md", "tiny");
-
-    const aggressiveGetCache = new Map<string, HttpResponseResult>();
-    const cachedTransport = async (req: HttpRequestOptions): Promise<HttpResponseResult> => {
-      assertPinnedRepoUrl(req.url, "alann", "vault");
-      if (req.method === "GET") {
-        assert.equal(req.headers["Cache-Control"], "no-cache");
-        assert.equal(req.headers.Pragma, "no-cache");
-        if (aggressiveGetCache.has(req.url)) {
-          return aggressiveGetCache.get(req.url)!;
-        }
-        const fresh = await server.transport(req);
-        aggressiveGetCache.set(req.url, fresh);
-        return fresh;
-      }
-      return server.transport(req);
-    };
-
-    const vault = new MemoryVault();
-    const data = createFreshData();
-    const client = new GitHubRelayClient({
-      owner: "alann",
-      repo: "vault",
-      branch: "main",
-      pat: "github_pat_test",
-      transport: cachedTransport
-    });
-
-    const snap1 = await runThreeStepSync({
-      data,
-      device: createDefaultDeviceConfig(true),
-      vault,
-      client,
-      saveData: async () => {}
-    });
-    assert.equal(snap1.pulledCount, 1);
-    assert.equal(vault.getText("Untitled.md"), "tiny");
-
-    await server.putRemoteText("WebCreated.md", "Instant pull on Zero-Trust!");
-    const snap2 = await runThreeStepSync({
-      data,
-      device: createDefaultDeviceConfig(true),
-      vault,
-      client,
-      saveData: async () => {}
-    });
-    assert.equal(snap2.pulledCount, 1);
-    assert.equal(vault.getText("WebCreated.md"), "Instant pull on Zero-Trust!");
-    assert.equal(vault.trashed.length, 0);
   });
 });

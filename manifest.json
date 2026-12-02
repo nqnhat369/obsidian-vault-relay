@@ -1,10 +1,10 @@
 {
   "id": "vault-relay",
   "name": "Vault Relay (Zero-Trust)",
-  "version": "3.3.1-zero-trust",
+  "version": "3.4.0-zero-trust",
   "minAppVersion": "1.5.0",
-  "description": "Hardened manual-PAT Zero-Trust edition: outbound URL firewall pinned to 1 private repo, write-only & session-RAM token armor, pure native Dark/Light UI, zero OAuth/QR/URI handlers.",
-  "author": "alann5245-crypto",
-  "authorUrl": "https://github.com/alann5245-crypto",
+  "description": "Hardened single-repo edition: outbound URL firewall, write-only and session-RAM token armor, zero OAuth or URI handlers.",
+  "author": "nqnhat369",
+  "authorUrl": "https://github.com/nqnhat369",
   "isDesktopOnly": false
 }

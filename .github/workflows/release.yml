@@ -17,7 +17,22 @@ jobs:
         with:
           node-version: "22"
           cache: "npm"
+      - name: Verify git tag matches manifest.json, package.json, and versions.json
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          node -e '
+            const fs = require("node:fs");
+            const tag = process.env.TAG;
+            const manifest = JSON.parse(fs.readFileSync("manifest.json", "utf8"));
+            const pkg = JSON.parse(fs.readFileSync("package.json", "utf8"));
+            const versions = JSON.parse(fs.readFileSync("versions.json", "utf8"));
+            if (manifest.version !== tag || pkg.version !== tag || !versions[tag]) {
+              throw new Error(`Tag ${tag} mismatch with manifest=${manifest.version}, pkg=${pkg.version}`);
+            }
+          '
       - run: npm ci
+      - run: npm run lint
       - run: npm test
       - run: npm run build
       - name: Package vault-relay-zero-trust.zip and create GitHub Release

@@ -1,4 +1,5 @@
 import {
+  createAsyncQueue,
   findCaseCollisions,
   gitBlobSha1,
   isProtectedPath,
@@ -26,7 +27,6 @@ export interface VaultStoragePort {
   readBinary(path: string): Promise<Uint8Array>;
   writeBinary(path: string, bytes: Uint8Array): Promise<LocalFileStat>;
   trashFile(path: string): Promise<void>;
-  exists(path: string): Promise<boolean>;
 }
 
 export interface SyncRunContext {
@@ -35,6 +35,7 @@ export interface SyncRunContext {
   vault: VaultStoragePort;
   client: GitHubRelayClient;
   saveData: () => Promise<void>;
+  configDir?: string;
   firstSyncStrategy?: FirstSyncStrategy;
   paceDelayMs?: number;
   sleepFn?: (ms: number) => Promise<void>;
@@ -48,7 +49,12 @@ const LARGE_VAULT_UPLOAD_THRESHOLD = 40;
 const MAX_RECENT_OVERWRITES = 20;
 
 const defaultSleep = (ms: number): Promise<void> =>
-  new Promise((resolve) => setTimeout(resolve, ms));
+  new Promise((resolve) => window.setTimeout(resolve, ms));
+
+function isMissingFileError(err: unknown): boolean {
+  const msg = err instanceof Error ? err.message : String(err);
+  return /enoent|not found|does not exist|no such file/i.test(msg);
+}
 
 function emit(ctx: SyncRunContext, snap: SyncSnapshot): void {
   ctx.onProgress?.({
@@ -71,7 +77,8 @@ function pruneBlobCache(cache: Record<string, number>, nowMs: number): void {
 
 export async function countPendingLocalChanges(
   data: VaultRelayData,
-  vault: VaultStoragePort
+  vault: VaultStoragePort,
+  configDir?: string
 ): Promise<number> {
   const rawStats = await vault.listFiles(data.syncObsidianConfig);
   const maxBytes = Math.max(1, data.maxFileSizeMB) * 1024 * 1024;
@@ -80,7 +87,7 @@ export async function countPendingLocalChanges(
 
   for (const st of rawStats) {
     const norm = normalizeVaultPath(st.path);
-    if (!norm || isProtectedPath(norm, data.syncObsidianConfig)) continue;
+    if (!norm || isProtectedPath(norm, data.syncObsidianConfig, configDir)) continue;
     seenPaths.add(norm);
     if (st.size > maxBytes) continue;
 
@@ -89,9 +96,14 @@ export async function countPendingLocalChanges(
     if (cached && cached.mtime === st.mtime && cached.size === st.size) {
       sha = cached.sha;
     } else {
-      const bytes = await vault.readBinary(st.path);
-      sha = await gitBlobSha1(bytes);
-      data.localHashCache[norm] = { mtime: st.mtime, size: st.size, sha };
+      try {
+        const bytes = await vault.readBinary(st.path);
+        sha = await gitBlobSha1(bytes);
+        data.localHashCache[norm] = { mtime: st.mtime, size: st.size, sha };
+      } catch (err) {
+        if (isMissingFileError(err)) continue;
+        throw err;
+      }
     }
 
     if (data.lastSyncedSha[norm] !== sha) {
@@ -100,7 +112,7 @@ export async function countPendingLocalChanges(
   }
 
   for (const basePath of Object.keys(data.lastSyncedSha)) {
-    if (!isProtectedPath(basePath, data.syncObsidianConfig) && !seenPaths.has(basePath)) {
+    if (!isProtectedPath(basePath, data.syncObsidianConfig, configDir) && !seenPaths.has(basePath)) {
       changed++;
     }
   }
@@ -114,6 +126,9 @@ export async function runThreeStepSync(ctx: SyncRunContext): Promise<SyncSnapsho
   const nowFn = ctx.now ?? (() => new Date());
   const sleepFn = ctx.sleepFn ?? defaultSleep;
   const maxBytes = Math.max(1, ctx.data.maxFileSizeMB) * 1024 * 1024;
+  const configDir = ctx.configDir;
+  const enqueueSave = createAsyncQueue();
+  const safeSaveData = (): Promise<void> => enqueueSave(() => ctx.saveData());
 
   const prevRateHandler = ctx.client.onRateLimitWait;
   ctx.client.onRateLimitWait = (waitSec: number) => {
@@ -144,7 +159,7 @@ export async function runThreeStepSync(ctx: SyncRunContext): Promise<SyncSnapsho
       const remoteMap = new Map<string, string>();
       for (const [rawPath, sha] of remoteSnap.files.entries()) {
         const norm = normalizeVaultPath(rawPath);
-        if (norm && !isProtectedPath(norm, ctx.data.syncObsidianConfig)) {
+        if (norm && !isProtectedPath(norm, ctx.data.syncObsidianConfig, configDir)) {
           remoteMap.set(norm, sha);
         }
       }
@@ -156,7 +171,7 @@ export async function runThreeStepSync(ctx: SyncRunContext): Promise<SyncSnapsho
 
       for (const st of rawLocalStats) {
         const norm = normalizeVaultPath(st.path);
-        if (!norm || isProtectedPath(norm, ctx.data.syncObsidianConfig)) continue;
+        if (!norm || isProtectedPath(norm, ctx.data.syncObsidianConfig, configDir)) continue;
 
         if (st.size > maxBytes) {
           oversizedSet.add(norm);
@@ -169,9 +184,14 @@ export async function runThreeStepSync(ctx: SyncRunContext): Promise<SyncSnapsho
         if (cached && cached.mtime === st.mtime && cached.size === st.size) {
           sha = cached.sha;
         } else {
-          const bytes = await ctx.vault.readBinary(st.path);
-          sha = await gitBlobSha1(bytes);
-          ctx.data.localHashCache[norm] = { mtime: st.mtime, size: st.size, sha };
+          try {
+            const bytes = await ctx.vault.readBinary(st.path);
+            sha = await gitBlobSha1(bytes);
+            ctx.data.localHashCache[norm] = { mtime: st.mtime, size: st.size, sha };
+          } catch (err) {
+            if (isMissingFileError(err)) continue;
+            throw err;
+          }
         }
         localMap.set(norm, { sha, stat: st, rawPath: st.path });
       }
@@ -197,7 +217,7 @@ export async function runThreeStepSync(ctx: SyncRunContext): Promise<SyncSnapsho
         const differingOverlaps: string[] = [];
         for (const path of allPaths) {
           if (oversizedSet.has(path) || caseCollisions.has(path)) continue;
-          if (isProtectedPath(path, ctx.data.syncObsidianConfig)) continue;
+          if (isProtectedPath(path, ctx.data.syncObsidianConfig, configDir)) continue;
           const L = localMap.get(path)?.sha;
           const R = remoteMap.get(path);
           if (L && R && L !== R) {
@@ -209,7 +229,7 @@ export async function runThreeStepSync(ctx: SyncRunContext): Promise<SyncSnapsho
           snap.firstSyncConflicts = differingOverlaps;
           throw new VaultRelayError(
             "first-sync-gate",
-            `First sync: ${differingOverlaps.length} note${differingOverlaps.length > 1 ? "s" : ""} exist in both this Vault and GitHub with different content.`
+            `First sync: ${differingOverlaps.length} note${differingOverlaps.length > 1 ? "s" : ""} exist in both this vault and GitHub with different content.`
           );
         }
       }
@@ -231,7 +251,7 @@ export async function runThreeStepSync(ctx: SyncRunContext): Promise<SyncSnapsho
 
       for (const path of allPaths) {
         if (oversizedSet.has(path) || caseCollisions.has(path)) continue;
-        if (isProtectedPath(path, ctx.data.syncObsidianConfig)) {
+        if (isProtectedPath(path, ctx.data.syncObsidianConfig, configDir)) {
           if (ctx.data.lastSyncedSha[path]) {
             delete ctx.data.lastSyncedSha[path];
             baselineTouched = true;
@@ -302,7 +322,7 @@ export async function runThreeStepSync(ctx: SyncRunContext): Promise<SyncSnapsho
       }
 
       if (baselineTouched) {
-        await ctx.saveData();
+        await safeSaveData();
       }
 
       if (toPull.length > 0) {
@@ -328,11 +348,11 @@ export async function runThreeStepSync(ctx: SyncRunContext): Promise<SyncSnapsho
           snap.progressRatio = 0.15 + 0.35 * (pulledDone / toPull.length);
           emit(ctx, snap);
           if (!batchSavePull || pulledDone % 10 === 0) {
-            await ctx.saveData();
+            await safeSaveData();
           }
         });
         if (batchSavePull) {
-          await ctx.saveData();
+          await safeSaveData();
         }
       }
 
@@ -343,7 +363,7 @@ export async function runThreeStepSync(ctx: SyncRunContext): Promise<SyncSnapsho
         delete ctx.data.localHashCache[delPath];
         snap.trashedCount++;
         snap.changes.push({ path: delPath, kind: "trash" });
-        await ctx.saveData();
+        await safeSaveData();
       }
 
       // ─── STAGE 2: Sync Preparation ───
@@ -374,25 +394,41 @@ export async function runThreeStepSync(ctx: SyncRunContext): Promise<SyncSnapsho
       let baseTreeSha = remoteSnap.baseTreeSha;
       let remainingPushes = [...toPush];
 
-      if (remoteSnap.isEmptyRepo || !headCommitSha || !baseTreeSha) {
-        if (remainingPushes.length > 0) {
-          const first = remainingPushes[0];
-          const firstRawPath = localMap.get(first.path)?.rawPath ?? first.path;
-          const firstBytes = await ctx.vault.readBinary(firstRawPath);
-          const boot = await ctx.client.bootstrapEmptyRepoFirstFile(first.path, firstBytes, commitMsg);
-          headCommitSha = boot.commitSha;
-          baseTreeSha = boot.treeSha;
-          ctx.data.lastSyncedSha[first.path] = boot.blobSha;
-          snap.pushedCount++;
-          snap.changes.push({ path: first.path, kind: "push" });
-          snap.commitSha = boot.commitSha;
-          remainingPushes = remainingPushes.slice(1);
-          await ctx.saveData();
+      while ((remoteSnap.isEmptyRepo || !headCommitSha || !baseTreeSha) && remainingPushes.length > 0) {
+        const first = remainingPushes[0];
+        const firstRawPath = localMap.get(first.path)?.rawPath ?? first.path;
+        let firstBytes: Uint8Array;
+        try {
+          firstBytes = await ctx.vault.readBinary(firstRawPath);
+        } catch (err) {
+          if (isMissingFileError(err)) {
+            delete ctx.data.localHashCache[first.path];
+            remainingPushes = remainingPushes.slice(1);
+            continue;
+          }
+          throw err;
         }
+        const boot = await ctx.client.bootstrapEmptyRepoFirstFile(first.path, firstBytes, commitMsg);
+        headCommitSha = boot.commitSha;
+        baseTreeSha = boot.treeSha;
+        if (boot.blobSha !== first.localSha) {
+          delete ctx.data.localHashCache[first.path];
+        }
+        ctx.data.lastSyncedSha[first.path] = boot.blobSha;
+        snap.pushedCount++;
+        snap.changes.push({ path: first.path, kind: "push" });
+        snap.commitSha = boot.commitSha;
+        remainingPushes = remainingPushes.slice(1);
+        await safeSaveData();
+        break;
       }
 
       if ((remainingPushes.length > 0 || toDeleteRemote.length > 0) && headCommitSha && baseTreeSha) {
-        const pushWithBlobCache = async (allowCache: boolean): Promise<string> => {
+        const currentHeadSha = headCommitSha;
+        const currentBaseTreeSha = baseTreeSha;
+        let committedPushes = remainingPushes;
+
+        const pushWithBlobCache = async (allowCache: boolean): Promise<string | null> => {
           const nowMs = nowFn().getTime();
           if (allowCache) {
             pruneBlobCache(ctx.data.uploadedBlobCache, nowMs);
@@ -400,46 +436,82 @@ export async function runThreeStepSync(ctx: SyncRunContext): Promise<SyncSnapsho
             ctx.data.uploadedBlobCache = {};
           }
 
-          const uniqueShaToSamplePath = new Map<string, string>();
-          for (const item of remainingPushes) {
-            if (!allowCache || !ctx.data.uploadedBlobCache[item.localSha]) {
-              if (!uniqueShaToSamplePath.has(item.localSha)) {
-                uniqueShaToSamplePath.set(item.localSha, item.path);
+          const inFlightUploads = new Map<string, Promise<string>>();
+          const missingPaths = new Set<string>();
+          let processedSoFar = 0;
+
+          if (remainingPushes.length > 0) {
+            const isLargeUpload = remainingPushes.length > LARGE_VAULT_UPLOAD_THRESHOLD;
+            const uploadConcurrency = isLargeUpload ? 2 : MOBILE_SAFE_CONCURRENCY;
+            const paceMs = isLargeUpload ? (ctx.paceDelayMs ?? 50) : 0;
+            const batchSaveUpload = remainingPushes.length > 25;
+
+            try {
+              await mapConcurrent(remainingPushes, uploadConcurrency, async (item) => {
+                const rawItemPath = localMap.get(item.path)?.rawPath ?? item.path;
+                let bytes: Uint8Array;
+                try {
+                  bytes = await ctx.vault.readBinary(rawItemPath);
+                } catch (err) {
+                  if (isMissingFileError(err)) {
+                    missingPaths.add(item.path);
+                    delete ctx.data.localHashCache[item.path];
+                    return;
+                  }
+                  throw err;
+                }
+
+                const actualSha = await gitBlobSha1(bytes);
+                if (actualSha !== item.localSha) {
+                  // File changed on disk mid-sync: reconcile SHA so commitTreeAtomically & lastSyncedSha match actual uploaded bytes
+                  delete ctx.data.localHashCache[item.path];
+                  item.localSha = actualSha;
+                }
+
+                let didUploadNetwork = false;
+                if (allowCache && ctx.data.uploadedBlobCache[actualSha]) {
+                  item.localSha = actualSha;
+                } else {
+                  let pending = inFlightUploads.get(actualSha);
+                  if (!pending) {
+                    didUploadNetwork = true;
+                    pending = ctx.client.uploadBlob(bytes);
+                    inFlightUploads.set(actualSha, pending);
+                  }
+                  const remoteBlobSha = await pending;
+                  item.localSha = remoteBlobSha;
+                  ctx.data.uploadedBlobCache[remoteBlobSha] = nowFn().getTime();
+                }
+
+                processedSoFar++;
+                snap.statusLine = `Saving ${processedSoFar}/${remainingPushes.length}: ${item.path}`;
+                snap.progressRatio = 0.6 + 0.32 * (processedSoFar / remainingPushes.length);
+                emit(ctx, snap);
+
+                if (didUploadNetwork) {
+                  if (!batchSaveUpload || processedSoFar % 10 === 0) {
+                    await safeSaveData();
+                  }
+                  if (paceMs > 0) {
+                    await sleepFn(paceMs);
+                  }
+                }
+              });
+            } finally {
+              if (batchSaveUpload && processedSoFar > 0) {
+                await safeSaveData();
               }
             }
           }
 
-          const toUploadEntries = [...uniqueShaToSamplePath.entries()];
-          let uploadedSoFar = 0;
+          const activePushes = remainingPushes.filter((p) => !missingPaths.has(p.path));
+          const activeDeletions = toDeleteRemote
+            .map((d) => d.path)
+            .filter((p) => remoteMap.has(p));
+          committedPushes = activePushes;
 
-          if (toUploadEntries.length > 0) {
-            const isLargeUpload = toUploadEntries.length > LARGE_VAULT_UPLOAD_THRESHOLD;
-            const uploadConcurrency = isLargeUpload ? 2 : MOBILE_SAFE_CONCURRENCY;
-            const paceMs = isLargeUpload ? (ctx.paceDelayMs ?? 50) : 0;
-            const batchSaveUpload = toUploadEntries.length > 25;
-
-            try {
-              await mapConcurrent(toUploadEntries, uploadConcurrency, async ([, samplePath]) => {
-                const rawSamplePath = localMap.get(samplePath)?.rawPath ?? samplePath;
-                const bytes = await ctx.vault.readBinary(rawSamplePath);
-                const remoteBlobSha = await ctx.client.uploadBlob(bytes);
-                ctx.data.uploadedBlobCache[remoteBlobSha] = nowFn().getTime();
-                uploadedSoFar++;
-                snap.statusLine = `Saving ${uploadedSoFar}/${toUploadEntries.length}: ${samplePath}`;
-                snap.progressRatio = 0.6 + 0.32 * (uploadedSoFar / toUploadEntries.length);
-                emit(ctx, snap);
-                if (!batchSaveUpload || uploadedSoFar % 10 === 0) {
-                  await ctx.saveData();
-                }
-                if (paceMs > 0) {
-                  await sleepFn(paceMs);
-                }
-              });
-            } finally {
-              if (batchSaveUpload && uploadedSoFar > 0) {
-                await ctx.saveData();
-              }
-            }
+          if (activePushes.length === 0 && activeDeletions.length === 0) {
+            return null;
           }
 
           snap.statusLine = "Finalizing cloud save...";
@@ -447,15 +519,15 @@ export async function runThreeStepSync(ctx: SyncRunContext): Promise<SyncSnapsho
           emit(ctx, snap);
 
           return ctx.client.commitTreeAtomically({
-            headCommitSha: headCommitSha!,
-            baseTreeSha: baseTreeSha!,
-            upserts: remainingPushes.map((p) => ({ path: p.path, sha: p.localSha })),
-            deletions: toDeleteRemote.map((d) => d.path).filter((p) => remoteMap.has(p)),
+            headCommitSha: currentHeadSha,
+            baseTreeSha: currentBaseTreeSha,
+            upserts: activePushes.map((p) => ({ path: p.path, sha: p.localSha })),
+            deletions: activeDeletions,
             message: commitMsg
           });
         };
 
-        let finalCommitSha: string;
+        let finalCommitSha: string | null;
         try {
           finalCommitSha = await pushWithBlobCache(true);
         } catch (err) {
@@ -468,52 +540,54 @@ export async function runThreeStepSync(ctx: SyncRunContext): Promise<SyncSnapsho
           }
         }
 
-        const commitTs = nowFn().getTime();
-        const newOverwrites: OverwriteRecord[] = [];
+        if (finalCommitSha) {
+          const commitTs = nowFn().getTime();
+          const newOverwrites: OverwriteRecord[] = [];
 
-        for (const item of remainingPushes) {
-          ctx.data.lastSyncedSha[item.path] = item.localSha;
-          snap.pushedCount++;
-          snap.changes.push({ path: item.path, kind: "push" });
-          if (item.overwrittenRemoteSha) {
-            newOverwrites.push({
-              id: `${commitTs}-${Math.random().toString(36).slice(2, 7)}`,
-              path: item.path,
-              previousRemoteSha: item.overwrittenRemoteSha,
-              action: "modified",
-              commitSha: finalCommitSha,
-              at: commitTs
-            });
+          for (const item of committedPushes) {
+            ctx.data.lastSyncedSha[item.path] = item.localSha;
+            snap.pushedCount++;
+            snap.changes.push({ path: item.path, kind: "push" });
+            if (item.overwrittenRemoteSha && item.overwrittenRemoteSha !== item.localSha) {
+              newOverwrites.push({
+                id: `${commitTs}-${Math.random().toString(36).slice(2, 7)}`,
+                path: item.path,
+                previousRemoteSha: item.overwrittenRemoteSha,
+                action: "modified",
+                commitSha: finalCommitSha,
+                at: commitTs
+              });
+            }
           }
-        }
 
-        for (const del of toDeleteRemote) {
-          delete ctx.data.lastSyncedSha[del.path];
-          snap.deletedRemoteCount++;
-          snap.changes.push({ path: del.path, kind: "delete-remote" });
-          if (del.overwrittenRemoteSha) {
-            newOverwrites.push({
-              id: `${commitTs}-${Math.random().toString(36).slice(2, 7)}`,
-              path: del.path,
-              previousRemoteSha: del.overwrittenRemoteSha,
-              action: "deleted",
-              commitSha: finalCommitSha,
-              at: commitTs
-            });
+          for (const del of toDeleteRemote) {
+            delete ctx.data.lastSyncedSha[del.path];
+            snap.deletedRemoteCount++;
+            snap.changes.push({ path: del.path, kind: "delete-remote" });
+            if (del.overwrittenRemoteSha) {
+              newOverwrites.push({
+                id: `${commitTs}-${Math.random().toString(36).slice(2, 7)}`,
+                path: del.path,
+                previousRemoteSha: del.overwrittenRemoteSha,
+                action: "deleted",
+                commitSha: finalCommitSha,
+                at: commitTs
+              });
+            }
           }
-        }
 
-        if (newOverwrites.length > 0) {
-          snap.overwrites.push(...newOverwrites);
-          const overwrittenPaths = new Set(newOverwrites.map((o) => o.path));
-          ctx.data.recentOverwrites = [
-            ...newOverwrites,
-            ...ctx.data.recentOverwrites.filter((o) => !overwrittenPaths.has(o.path))
-          ].slice(0, MAX_RECENT_OVERWRITES);
-        }
+          if (newOverwrites.length > 0) {
+            snap.overwrites.push(...newOverwrites);
+            const overwrittenPaths = new Set(newOverwrites.map((o) => o.path));
+            ctx.data.recentOverwrites = [
+              ...newOverwrites,
+              ...ctx.data.recentOverwrites.filter((o) => !overwrittenPaths.has(o.path))
+            ].slice(0, MAX_RECENT_OVERWRITES);
+          }
 
-        ctx.data.uploadedBlobCache = {};
-        snap.commitSha = finalCommitSha;
+          ctx.data.uploadedBlobCache = {};
+          snap.commitSha = finalCommitSha;
+        }
       }
 
       break;
@@ -525,7 +599,7 @@ export async function runThreeStepSync(ctx: SyncRunContext): Promise<SyncSnapsho
       ctx.data.lastSyncCommitSha = snap.commitSha;
     }
     ctx.data.lastSyncSummary = buildLastSyncSummary(snap);
-    await ctx.saveData();
+    await safeSaveData();
 
     snap.running = false;
     snap.stage = "done";
@@ -542,7 +616,7 @@ export async function runThreeStepSync(ctx: SyncRunContext): Promise<SyncSnapsho
     const isFirstSyncGate = err instanceof VaultRelayError && err.kind === "first-sync-gate";
     if (isPubBlocked) {
       ctx.data.lastKnownPrivate = false;
-      await ctx.saveData();
+      await safeSaveData();
     }
     snap.publicRepoBlocked = isPubBlocked;
     snap.stage = isFirstSyncGate

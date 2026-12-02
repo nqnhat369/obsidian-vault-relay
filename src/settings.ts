@@ -10,6 +10,7 @@ export class VaultRelaySettingTab extends PluginSettingTab {
   private testingConnection = false;
   private replacingToken = false;
   private draftPat = "";
+  private advancedOpen = false;
 
   constructor(app: App, plugin: VaultRelayPlugin) {
     super(app, plugin);
@@ -23,6 +24,7 @@ export class VaultRelaySettingTab extends PluginSettingTab {
 
   display(): void {
     const { containerEl } = this;
+    const prevScroll = containerEl.scrollTop;
     containerEl.empty();
     containerEl.addClass("vr-settings");
 
@@ -31,11 +33,11 @@ export class VaultRelaySettingTab extends PluginSettingTab {
     const persistence = this.plugin.deviceConfig.tokenPersistence;
 
     // ═══════════════════════════════════════════════════════════════════════
-    // SECTION 1: Zero-Trust Private Target & Write-Only Token
+    // SECTION 1: Zero-Trust private vault
     // ═══════════════════════════════════════════════════════════════════════
     new Setting(root)
-      .setName("1. Zero-Trust Private Vault")
-      .setDesc("Pinned Single-Repo")
+      .setName("Zero-Trust private vault")
+      .setDesc("Pinned single-repo boundary")
       .setHeading();
 
     if (this.plugin.isPublicRepoBlocked()) {
@@ -43,10 +45,10 @@ export class VaultRelaySettingTab extends PluginSettingTab {
       const dTitle = danger.createDiv({ cls: "vr-danger-title" });
       const dIcon = dTitle.createSpan({ attr: { "aria-hidden": "true" } });
       setIcon(dIcon, "octagon-alert");
-      dTitle.createSpan({ text: "Non-Private Repository Permanently Blocked" });
+      dTitle.createSpan({ text: "Non-private repository permanently blocked" });
       danger.createDiv({
         cls: "vr-danger-desc",
-        text: `'${this.plugin.dataState.repo}' is NOT Private. Zero-Trust Edition never transmits notes to public repositories.`
+        text: `'${this.plugin.dataState.repo}' is not private. Zero-Trust Edition never transmits notes to public repositories.`
       });
     }
 
@@ -71,7 +73,7 @@ export class VaultRelaySettingTab extends PluginSettingTab {
     new Setting(root)
       .setName("Token storage mode")
       .setDesc(
-        "Device-local stays out of Vault files; Session RAM wipes immediately when Obsidian closes"
+        "Device-local stays out of vault files; session RAM wipes immediately when the app closes"
       )
       .addDropdown((drop) =>
         drop
@@ -86,10 +88,10 @@ export class VaultRelaySettingTab extends PluginSettingTab {
 
     if (hasToken && !this.replacingToken) {
       const armedSetting = new Setting(root)
-        .setName("Single-Repo Token")
+        .setName("Single-repo token")
         .setDesc(
           persistence === "session-ram"
-            ? "Armed in Session RAM (•••••••• — write-only, never written to disk or readable back)"
+            ? "Armed in session RAM (•••••••• — write-only, never written to disk or readable back)"
             : "Armed in device storage (•••••••• — write-only, cannot be viewed or exported)"
         );
 
@@ -102,7 +104,7 @@ export class VaultRelaySettingTab extends PluginSettingTab {
       );
 
       armedSetting.addButton((btn) =>
-        btn.setButtonText("Wipe Token").onClick(() => {
+        btn.setButtonText("Wipe token").onClick(() => {
           this.plugin.wipeToken();
           new Notice("Token wiped from memory and device storage.");
           this.display();
@@ -111,9 +113,9 @@ export class VaultRelaySettingTab extends PluginSettingTab {
     } else {
       let patInputEl: HTMLInputElement | null = null;
       const tokenSetting = new Setting(root)
-        .setName("Single-Repo Token (Write-only)")
+        .setName("Single-repo token (write-only)")
         .setDesc(
-          "Fine-grained PAT scoped to ONLY this 1 Private repository (Contents: Read and write). Once armed, it can never be viewed again."
+          "Fine-grained PAT scoped to only this 1 private repository (Contents: Read and write). Once armed, it can never be viewed again."
         );
 
       tokenSetting.addText((text) => {
@@ -128,12 +130,12 @@ export class VaultRelaySettingTab extends PluginSettingTab {
 
       tokenSetting.addButton((btn) =>
         btn
-          .setButtonText("Arm Token")
+          .setButtonText("Arm token")
           .setCta()
           .onClick(() => {
             const clean = this.draftPat.trim();
             if (!clean) {
-              new Notice("Paste your Fine-grained Single-Repo PAT first.");
+              new Notice("Paste your fine-grained single-repo PAT first.");
               return;
             }
             this.draftPat = "";
@@ -161,11 +163,11 @@ export class VaultRelaySettingTab extends PluginSettingTab {
     new Setting(root)
       .setName("Verify Zero-Trust lock")
       .setDesc(
-        `Confirms Private status, write scope, and auto-detects default branch (currently '${this.plugin.dataState.branch}')`
+        `Confirms private status, write scope, and auto-detects default branch (currently '${this.plugin.dataState.branch}')`
       )
       .addButton((btn) =>
         btn
-          .setButtonText(this.testingConnection ? "Verifying..." : "Verify Connection")
+          .setButtonText(this.testingConnection ? "Verifying..." : "Verify connection")
           .setCta()
           .setDisabled(this.testingConnection)
           .onClick(async () => {
@@ -176,12 +178,12 @@ export class VaultRelaySettingTab extends PluginSettingTab {
               if (!r.canPush) {
                 this.healthResult = {
                   ok: false,
-                  text: `⚠ ${r.fullName} is Read-only — set Repository permissions → Contents to 'Read and write' on GitHub.`
+                  text: `⚠ ${r.fullName} is read-only — set Repository permissions → Contents to 'Read and write' on GitHub.`
                 };
               } else {
                 this.healthResult = {
                   ok: r.isPrivate,
-                  text: `✓ Pinned to ${r.fullName} • Private Locked • Branch '${this.plugin.dataState.branch}' • Read & Write`
+                  text: `✓ Pinned to ${r.fullName} • Private locked • Branch '${this.plugin.dataState.branch}' • Read & write`
                 };
               }
             } catch (err) {
@@ -204,13 +206,13 @@ export class VaultRelaySettingTab extends PluginSettingTab {
     }
 
     // ═══════════════════════════════════════════════════════════════════════
-    // SECTION 2: This Device
+    // SECTION 2: This device
     // ═══════════════════════════════════════════════════════════════════════
-    new Setting(root).setName("2. This Device").setHeading();
+    new Setting(root).setName("This device").setHeading();
 
     new Setting(root).setName("Device name").addText((text) =>
       text
-        .setPlaceholder("Mobile / Laptop")
+        .setPlaceholder("e.g. Mobile or Laptop")
         .setValue(this.plugin.deviceConfig.deviceLabel)
         .onChange((val) => {
           this.plugin.deviceConfig.deviceLabel = val.trim() || "Device";
@@ -222,8 +224,8 @@ export class VaultRelaySettingTab extends PluginSettingTab {
       .setName("Sync mode")
       .addDropdown((drop) =>
         drop
-          .addOption("manual", "Manual (Sync on click only)")
-          .addOption("smart-auto", "Smart Auto (On open/focus + after idle typing)")
+          .addOption("manual", "Manual (sync on click only)")
+          .addOption("smart-auto", "Smart auto (on open/focus + after idle typing)")
           .setValue(this.plugin.deviceConfig.triggerMode)
           .onChange((val) => {
             this.plugin.deviceConfig.triggerMode = val as TriggerMode;
@@ -234,7 +236,7 @@ export class VaultRelaySettingTab extends PluginSettingTab {
       );
 
     if (this.plugin.deviceConfig.triggerMode === "smart-auto") {
-      new Setting(root).setName("Sync on app open / focus").addToggle((tog) =>
+      new Setting(root).setName("Sync on app open or focus").addToggle((tog) =>
         tog.setValue(this.plugin.deviceConfig.autoPullOnOpen).onChange((val) => {
           this.plugin.deviceConfig.autoPullOnOpen = val;
           this.plugin.saveDeviceConfig();
@@ -247,7 +249,6 @@ export class VaultRelaySettingTab extends PluginSettingTab {
           slider
             .setLimits(10, 120, 5)
             .setValue(this.plugin.deviceConfig.autoPushIdleSec)
-            .setDynamicTooltip()
             .onChange((val) => {
               this.plugin.deviceConfig.autoPushIdleSec = val;
               this.plugin.saveDeviceConfig();
@@ -256,9 +257,15 @@ export class VaultRelaySettingTab extends PluginSettingTab {
     }
 
     // ═══════════════════════════════════════════════════════════════════════
-    // ACCORDION: Advanced (Branch, .obsidian, Max File Size, Index)
+    // ACCORDION: Advanced (persists open state across re-renders!)
     // ═══════════════════════════════════════════════════════════════════════
     const adv = root.createEl("details", { cls: "vr-details" });
+    if (this.advancedOpen) {
+      adv.setAttribute("open", "");
+    }
+    adv.addEventListener("toggle", () => {
+      this.advancedOpen = adv.open;
+    });
     adv.createEl("summary", { text: "Advanced" });
 
     new Setting(adv)
@@ -284,9 +291,12 @@ export class VaultRelaySettingTab extends PluginSettingTab {
       );
     }
 
+    const cfgFolder = this.app.vault.configDir;
     new Setting(adv)
-      .setName("Sync .obsidian settings")
-      .setDesc("Automatically excludes workspace layouts, cache, and plugin data.json")
+      .setName(`Sync ${cfgFolder} settings`)
+      .setDesc(
+        "Syncs themes, snippets, hotkeys, and plugin code while excluding workspace layouts, cache, and all plugin data.json files (protecting third-party API keys)"
+      )
       .addToggle((tog) =>
         tog.setValue(this.plugin.dataState.syncObsidianConfig).onChange(async (val) => {
           this.plugin.dataState.syncObsidianConfig = val;
@@ -301,7 +311,6 @@ export class VaultRelaySettingTab extends PluginSettingTab {
         slider
           .setLimits(5, 50, 5)
           .setValue(this.plugin.dataState.maxFileSizeMB)
-          .setDynamicTooltip()
           .onChange(async (val) => {
             this.plugin.dataState.maxFileSizeMB = val;
             await this.plugin.persistVaultData();
@@ -322,5 +331,7 @@ export class VaultRelaySettingTab extends PluginSettingTab {
       cls: "vr-disclaimer-note",
       text: "Zero-Trust Edition: OAuth, Device Flow, QR export, obsidian:// URI handlers, external browser calls, and public repository sync are permanently removed. Outbound traffic is pinned strictly to https://api.github.com/repos/<owner>/<repo>."
     });
+
+    containerEl.scrollTop = prevScroll;
   }
 }
