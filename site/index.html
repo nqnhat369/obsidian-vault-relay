@@ -17,7 +17,7 @@
   <meta property="og:locale" content="en_US">
   <meta property="og:locale:alternate" content="vi_VN">
   <meta property="og:site_name" content="Vault Relay">
-  <meta property="og:title" content="Vault Relay v3.5.0 — Free Private GitHub Sync for Obsidian Mobile & Desktop">
+  <meta property="og:title" content="Vault Relay v3.5.1 — Free Private GitHub Sync for Obsidian Mobile & Desktop">
   <meta property="og:description" content="Connect a single-repo fine-grained GitHub token, pair Android/iOS via AES-256 PIN QR with confirmation, and sync notes directly from Obsidian for $0/month.">
   <meta property="og:url" content="https://nqnhat369.github.io/obsidian-vault-relay/">
   <meta property="og:image" content="https://nqnhat369.github.io/obsidian-vault-relay/assets/og-banner.png">
@@ -26,7 +26,7 @@
 
   <!-- Twitter Card -->
   <meta name="twitter:card" content="summary_large_image">
-  <meta name="twitter:title" content="Vault Relay v3.5.0 — Free Private GitHub Sync for Obsidian Mobile & Desktop">
+  <meta name="twitter:title" content="Vault Relay v3.5.1 — Free Private GitHub Sync for Obsidian Mobile & Desktop">
   <meta name="twitter:description" content="Zero-.git Obsidian sync over GitHub REST API: single-repo PAT, AES-256 PIN QR pairing, plugins data.json shield, and 1-tap restore (MIT).">
   <meta name="twitter:image" content="https://nqnhat369.github.io/obsidian-vault-relay/assets/og-banner.png">
 
@@ -50,7 +50,7 @@
         "inLanguage": "en",
         "applicationCategory": "ProductivityApplication",
         "operatingSystem": "Android, iOS, Windows, macOS, Linux",
-        "softwareVersion": "3.5.0",
+        "softwareVersion": "3.5.1",
         "dateModified": "2026-12-02",
         "license": "https://opensource.org/licenses/MIT",
         "url": "https://nqnhat369.github.io/obsidian-vault-relay/",
@@ -101,7 +101,7 @@
             "name": "What happens if two devices edit the same note while offline?",
             "acceptedAnswer": {
               "@type": "Answer",
-              "text": "Vault Relay v3.5.0 uses a 4-tier conflict engine: non-overlapping edits on the same .md note merge automatically with a built-in Myers 3-way merger and YAML frontmatter check. Overlapping edits, binaries, .canvas, .excalidraw.md, or delete-vs-modify collisions are backed up to hidden .vault-relay/conflicts/ (pruned at 30 days / 50 records / 25 MB) with Keep local, Use cloud, and Keep both actions, plus a Tier 4 safety pause when 5+ notes collide at once."
+              "text": "Vault Relay v3.5.1 uses a 4-tier conflict engine: non-overlapping edits on the same .md note merge automatically with a built-in Myers 3-way merger and YAML frontmatter check. Overlapping edits, binaries, .canvas, .excalidraw.md, or delete-vs-modify collisions are backed up to hidden .vault-relay/conflicts/ (pruned at 30 days / 50 records / 25 MB) with Keep local, Use cloud, and Keep both actions, plus a Tier 4 safety pause when 5+ notes collide at once."
             }
           },
           {
@@ -129,7 +129,7 @@
           </svg>
         </span>
         <span>Vault Relay</span>
-        <span class="brand-version">v3.5.0</span>
+        <span class="brand-version">v3.5.1</span>
       </a>
 
       <nav class="nav-links" aria-label="Primary">
@@ -179,7 +179,7 @@
           <div class="hero-cta-row">
             <a class="btn btn-primary" href="https://github.com/nqnhat369/obsidian-vault-relay/releases/latest" id="hero-download-zip">
               <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
-              <span>Download v3.5.0 (.zip)</span>
+              <span>Download v3.5.1 (.zip)</span>
             </a>
             <a class="btn btn-secondary" href="https://github.com/nqnhat369/obsidian-vault-relay" id="hero-view-repo">
               <span>Inspect Source on GitHub</span>
@@ -214,7 +214,7 @@
           <div class="obs-frame">
             <div class="obs-frame-top">
               <div class="obs-dots" aria-hidden="true"><span></span><span></span><span></span></div>
-              <span>Obsidian — Vault Relay v3.5.0</span>
+              <span>Obsidian — Vault Relay v3.5.1</span>
               <span class="m-mono">iOS 15+ &amp; Desktop</span>
             </div>
 
@@ -342,7 +342,7 @@
         <div class="answer-block">
           <h2>What is Vault Relay?</h2>
           <p>
-            <strong>Vault Relay (v3.5.0)</strong> is a free, MIT-licensed Obsidian community plugin (<code class="code-tag">isDesktopOnly: false</code>) that synchronizes Markdown vaults across Android, iOS, Windows, macOS, and Linux directly against your own private GitHub repository over GitHub's REST API. It eliminates local <code class="code-tag">.git</code> folders and mobile WebView memory crashes while keeping full GitHub commit history, zero middleman servers, and five built-in data safety guardrails.
+            <strong>Vault Relay (v3.5.1)</strong> is a free, MIT-licensed Obsidian community plugin (<code class="code-tag">isDesktopOnly: false</code>) that synchronizes Markdown vaults across Android, iOS, Windows, macOS, and Linux directly against your own private GitHub repository over GitHub's REST API. It eliminates local <code class="code-tag">.git</code> folders and mobile WebView memory crashes while keeping full GitHub commit history, zero middleman servers, and five built-in data safety guardrails.
           </p>
         </div>
 
@@ -404,7 +404,7 @@
             <thead>
               <tr>
                 <th scope="col">Criteria</th>
-                <th scope="col" class="highlight-col">Vault Relay (v3.5.0)</th>
+                <th scope="col" class="highlight-col">Vault Relay (v3.5.1)</th>
                 <th scope="col">Obsidian Sync (Official)</th>
                 <th scope="col">Obsidian Git</th>
                 <th scope="col">Remotely Save</th>
@@ -473,7 +473,7 @@
         <div class="editions-grid">
           <div class="edition-panel">
             <div>
-              <span class="edition-badge">main branch • v3.5.0 (Recommended)</span>
+              <span class="edition-badge">main branch • v3.5.1 (Recommended)</span>
               <h3>Standard Edition</h3>
               <p style="color:var(--color-muted); margin-top:6px;">
                 Least-privilege everyday sync across Laptop, Android, and iOS.
@@ -502,7 +502,7 @@
 
           <div class="edition-panel zero-trust">
             <div>
-              <span class="edition-badge">zero-trust branch • 3.4.0-zero-trust</span>
+              <span class="edition-badge">zero-trust branch • 3.5.1-zero-trust</span>
               <h3>Zero-Trust Personal Edition</h3>
               <p style="margin-top:6px;">
                 Physically stripped to the smallest possible network and credential surface.
@@ -527,7 +527,7 @@
               </ul>
             </div>
             <div style="display:flex; flex-wrap:wrap; gap:10px;">
-              <a class="btn btn-teal" style="flex:1;" href="https://github.com/nqnhat369/obsidian-vault-relay/releases/tag/3.4.0-zero-trust" id="edition-zerotrust-zip">Download Zero-Trust (.zip)</a>
+              <a class="btn btn-teal" style="flex:1;" href="https://github.com/nqnhat369/obsidian-vault-relay/releases/tag/3.5.1-zero-trust" id="edition-zerotrust-zip">Download Zero-Trust (.zip)</a>
               <a class="btn btn-secondary" href="https://github.com/nqnhat369/obsidian-vault-relay/tree/zero-trust" id="edition-zerotrust-cta">Source Branch ↗</a>
             </div>
           </div>
@@ -542,7 +542,7 @@
           <div class="section-kicker">Start Syncing in Under a Minute</div>
           <h2>How to install Vault Relay on Desktop, Android, and iOS</h2>
           <p>
-            BRAT creates <code class="code-tag">&lt;configDir&gt;/plugins/vault-relay/</code> automatically on mobile and keeps updates 1-click easy. Prefer manual installation? Grab <a href="https://github.com/nqnhat369/obsidian-vault-relay/releases/latest">vault-relay-3.5.0.zip</a>.
+            BRAT creates <code class="code-tag">&lt;configDir&gt;/plugins/vault-relay/</code> automatically on mobile and keeps updates 1-click easy. Prefer manual installation? Grab <a href="https://github.com/nqnhat369/obsidian-vault-relay/releases/latest">vault-relay-3.5.1.zip</a>.
           </p>
         </div>
 
@@ -609,7 +609,7 @@
           <details class="faq-item">
             <summary>What happens if two devices edit the same note while offline?</summary>
             <p>
-              Vault Relay v3.5.0 uses a 4-tier pull-based conflict engine: non-overlapping edits on the same <code class="code-tag">.md</code> note merge automatically with a zero-dependency Myers 3-way merger (with YAML frontmatter validation and collapsible 1-tap undo). Overlapping edits, binaries, <code class="code-tag">.canvas</code>, <code class="code-tag">.excalidraw.md</code>, or delete-vs-modify collisions are backed up to hidden <code class="code-tag">.vault-relay/conflicts/</code> (auto-pruned at 30 days / 50 records / 25 MB) so you can choose <strong>Keep local</strong>, <strong>Use cloud</strong>, or <strong>Keep both</strong>. If 5+ notes collide at once, a Tier 4 safety pause asks before overwriting anything. <a href="setup.html#edge-cases">See all 7 edge cases →</a>
+              Vault Relay v3.5.1 uses a 4-tier pull-based conflict engine: non-overlapping edits on the same <code class="code-tag">.md</code> note merge automatically with a zero-dependency Myers 3-way merger (with YAML frontmatter validation and collapsible 1-tap undo). Overlapping edits, binaries, <code class="code-tag">.canvas</code>, <code class="code-tag">.excalidraw.md</code>, or delete-vs-modify collisions are backed up to hidden <code class="code-tag">.vault-relay/conflicts/</code> (auto-pruned at 30 days / 50 records / 25 MB) so you can choose <strong>Keep local</strong>, <strong>Use cloud</strong>, or <strong>Keep both</strong>. If 5+ notes collide at once, a Tier 4 safety pause asks before overwriting anything. <a href="setup.html#edge-cases">See all 7 edge cases →</a>
             </p>
           </details>
 
@@ -628,7 +628,7 @@
     <div class="container">
       <div class="footer-top">
         <div>
-          <strong style="color:#FFFFFF; font-size:1.05rem;">Vault Relay v3.5.0</strong>
+          <strong style="color:#FFFFFF; font-size:1.05rem;">Vault Relay v3.5.1</strong>
           <p style="margin-top:6px; color:#94A3B8; max-width:48ch;">
             Zero-.git Obsidian to private GitHub sync for Android, iOS, and Desktop. Free and open source under the MIT License.
           </p>

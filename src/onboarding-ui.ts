@@ -20,11 +20,56 @@ export interface DeviceFlowCallbacks {
 }
 
 /**
+ * Copies text to the OS clipboard across Desktop (Electron / popout windows / Linux)
+ * and Mobile WebViews (Android / iOS), falling back to synchronous textarea selection
+ * whenever async `navigator.clipboard.writeText` is unavailable or rejected.
+ */
+export async function copyTextToClipboard(text: string): Promise<boolean> {
+  if (!text) return false;
+
+  try {
+    const clip =
+      (typeof window !== "undefined" ? window.navigator?.clipboard : undefined) ??
+      (typeof navigator !== "undefined" ? navigator.clipboard : undefined);
+    if (clip && typeof clip.writeText === "function") {
+      await clip.writeText(text);
+      return true;
+    }
+  } catch {
+    // Fall through to synchronous DOM selection fallback
+  }
+
+  try {
+    const doc = typeof activeDocument !== "undefined" ? activeDocument : null;
+    if (!doc?.body) return false;
+
+    const ta = doc.createElement("textarea");
+    ta.value = text;
+    ta.setAttribute("readonly", "true");
+    ta.setAttribute("aria-hidden", "true");
+    ta.className = "vr-sr-copy";
+    doc.body.appendChild(ta);
+    try {
+      ta.focus();
+      ta.select();
+      ta.setSelectionRange(0, text.length);
+      const legacyExec = (doc as unknown as { execCommand?: (commandId: string) => boolean }).execCommand;
+      return typeof legacyExec === "function" ? Boolean(legacyExec.call(doc, "copy")) : false;
+    } finally {
+      ta.remove();
+    }
+  } catch {
+    return false;
+  }
+}
+
+/**
  * Shared RFC 8628 Device Flow polling & lifecycle controller used by both Settings and Sync modal.
  */
 export class DeviceFlowController {
   flow: DeviceFlowStart | null = null;
   starting = false;
+  codeCopied = false;
   private pollTimer: number | null = null;
   private cancelled = false;
   private readonly host: DeviceFlowHost;
@@ -44,31 +89,37 @@ export class DeviceFlowController {
   cancel(): void {
     this.stop();
     this.flow = null;
+    this.codeCopied = false;
   }
 
-  async copyAndOpen(): Promise<void> {
-    if (!this.flow) return;
-    try {
-      await navigator.clipboard.writeText(this.flow.userCode);
-    } catch {
-      // Clipboard blocked in some mobile WebViews
+  async copyCode(): Promise<boolean> {
+    if (!this.flow) return false;
+    const ok = await copyTextToClipboard(this.flow.userCode);
+    this.codeCopied = ok;
+    if (ok) {
+      new Notice(`Copied code ${this.flow.userCode}`);
+    } else {
+      new Notice(`Select and copy code manually: ${this.flow.userCode}`);
     }
+    return ok;
+  }
+
+  openGitHub(): void {
+    if (!this.flow) return;
     window.open(this.flow.verificationUri, "_blank");
   }
 
   async start(cb: DeviceFlowCallbacks): Promise<void> {
     this.starting = true;
+    this.codeCopied = false;
     cb.onUpdate();
     try {
       const started = await this.host.beginDeviceFlow();
       this.flow = started;
-      try {
-        await navigator.clipboard.writeText(started.userCode);
-        new Notice(`Code ${started.userCode} copied — paste on GitHub and click Authorize.`);
-      } catch {
-        // Clipboard blocked
+      this.codeCopied = await copyTextToClipboard(started.userCode);
+      if (this.codeCopied) {
+        new Notice(`Copied code ${started.userCode} — click Open GitHub to authorize.`);
       }
-      window.open(started.verificationUri, "_blank");
       this.startPolling(started, cb);
     } catch (err) {
       if (err instanceof VaultRelayError && err.kind === "rate-limit") {
@@ -99,6 +150,7 @@ export class DeviceFlowController {
         if (this.cancelled) return;
         if (res.status === "authorized") {
           this.flow = null;
+          this.codeCopied = false;
           await cb.onAuthorized();
           cb.onUpdate();
           return;
@@ -109,6 +161,7 @@ export class DeviceFlowController {
         scheduleNext();
       } catch (err) {
         this.flow = null;
+        this.codeCopied = false;
         new Notice(err instanceof Error ? err.message : String(err));
         cb.onUpdate();
       }
@@ -129,17 +182,45 @@ export function renderDeviceCodeCard(
   const codeBox = parent.createDiv({ cls: "vr-device-code-box" });
   codeBox.createDiv({
     cls: "vr-qr-caption",
-    text: "Code copied! Paste it on GitHub and click Authorize:"
+    text: controller.codeCopied
+      ? "Code copied — click Open GitHub, paste it, and click Authorize:"
+      : "Copy this 8-character code, then open GitHub to authorize:"
   });
-  codeBox.createDiv({ cls: "vr-user-code", text: flow.userCode });
+
+  const codeEl = codeBox.createDiv({
+    cls: "vr-user-code",
+    text: flow.userCode,
+    attr: {
+      role: "button",
+      tabindex: "0",
+      "aria-label": `Copy code ${flow.userCode}`
+    }
+  });
+  codeEl.addEventListener("click", () => {
+    void controller.copyCode().then(() => onUpdate());
+  });
+  codeEl.addEventListener("keydown", (ev: KeyboardEvent) => {
+    if (ev.key === "Enter" || ev.key === " ") {
+      ev.preventDefault();
+      void controller.copyCode().then(() => onUpdate());
+    }
+  });
 
   const actRow = codeBox.createDiv({ cls: "vr-inline-create" });
+  const copyBtn = actRow.createEl("button", {
+    cls: controller.codeCopied ? "vr-btn" : "vr-btn vr-btn-accent",
+    text: controller.codeCopied ? "Copied ✓" : "Copy code"
+  });
+  copyBtn.addEventListener("click", () => {
+    void controller.copyCode().then(() => onUpdate());
+  });
+
   const openBtn = actRow.createEl("button", {
-    cls: "vr-btn vr-btn-accent",
-    text: "Copy & open GitHub ↗"
+    cls: controller.codeCopied ? "vr-btn vr-btn-accent" : "vr-btn",
+    text: "Open GitHub ↗"
   });
   openBtn.addEventListener("click", () => {
-    void controller.copyAndOpen();
+    controller.openGitHub();
   });
 
   const cancelBtn = actRow.createEl("button", { cls: "vr-btn", text: "Cancel" });
@@ -195,9 +276,8 @@ export function renderClientIdGuide(
     text: "Copy https://obsidian.md"
   });
   copyUrlBtn.addEventListener("click", () => {
-    void navigator.clipboard.writeText(OBSIDIAN_HOMEPAGE_URL).then(
-      () => new Notice(`Copied ${OBSIDIAN_HOMEPAGE_URL}`),
-      () => new Notice(OBSIDIAN_HOMEPAGE_URL)
+    void copyTextToClipboard(OBSIDIAN_HOMEPAGE_URL).then((ok) =>
+      new Notice(ok ? `Copied ${OBSIDIAN_HOMEPAGE_URL}` : OBSIDIAN_HOMEPAGE_URL)
     );
   });
 

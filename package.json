@@ -1,6 +1,6 @@
 {
   "name": "vault-relay",
-  "version": "3.5.0",
+  "version": "3.5.1",
   "description": "Sync notes across mobile and desktop through a private GitHub repository without a local .git folder.",
   "private": true,
   "type": "module",

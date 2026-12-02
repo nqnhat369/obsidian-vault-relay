@@ -1,10 +1,15 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import type { App, PluginManifest } from "obsidian";
-import { TFile } from "obsidian";
+import { Modal, TFile } from "obsidian";
 import * as obsidianMock from "obsidian";
 import { utf8ToBytes } from "../src/crypto-git.ts";
 import VaultRelayPlugin from "../src/main.ts";
+import {
+  DeviceFlowController,
+  copyTextToClipboard,
+  renderDeviceCodeCard
+} from "../src/onboarding-ui.ts";
 import { encodePairingUri } from "../src/qr-svg.ts";
 
 interface MockObsidianExports {
@@ -267,5 +272,137 @@ void describe("VaultRelayPlugin — End-to-End Security & Lifecycle Integration"
     );
 
     plugin.onunload();
+  });
+
+  void it("separates Copy code and Open GitHub buttons and copies code reliably even when async clipboard API rejects", async () => {
+    mockObs.notices.length = 0;
+
+    let clipboardText = "";
+    let forceClipboardReject = true;
+    let fallbackCopiedValue = "";
+    const openedUrls: string[] = [];
+
+    const prevClipboard = Object.getOwnPropertyDescriptor(globalThis.navigator, "clipboard");
+    const prevOpen = (globalThis as unknown as { open?: unknown }).open;
+    const prevActiveDoc = (globalThis as unknown as { activeDocument?: unknown }).activeDocument;
+
+    Object.defineProperty(globalThis.navigator, "clipboard", {
+      configurable: true,
+      value: {
+        writeText: (t: string) => {
+          if (forceClipboardReject) {
+            return Promise.reject(new Error("NotAllowedError: Document is not focused"));
+          }
+          clipboardText = t;
+          return Promise.resolve();
+        }
+      }
+    });
+
+    (globalThis as unknown as { open: (url: string) => void }).open = (url: string) => {
+      openedUrls.push(url);
+    };
+
+    try {
+      const { app } = createMockApp();
+      const modalRoot = new Modal(app).contentEl as unknown as HTMLElement & {
+        empty: () => void;
+        children: Array<{
+          children: Array<{
+            children: Array<{ textContent: string; listeners: Map<string, Array<() => void>> }>;
+          }>;
+        }>;
+      };
+
+      // 1. Direct fallback test when navigator.clipboard.writeText rejects
+      forceClipboardReject = true;
+      let currentTextareaVal = "";
+      (globalThis as unknown as { activeDocument: unknown }).activeDocument = {
+        body: {
+          appendChild: (el: { value: string }) => {
+            currentTextareaVal = el.value;
+          }
+        },
+        createElement: () => ({
+          value: "",
+          className: "",
+          setAttribute: () => {},
+          focus: () => {},
+          select: () => {},
+          setSelectionRange: () => {},
+          remove: () => {}
+        }),
+        execCommand: (cmd: string) => {
+          if (cmd === "copy") {
+            fallbackCopiedValue = currentTextareaVal;
+            return true;
+          }
+          return false;
+        }
+      };
+      const okFallback = await copyTextToClipboard("A9F2-8D03");
+      assert.equal(okFallback, true);
+      assert.equal(fallbackCopiedValue, "A9F2-8D03");
+
+      // 2. Primary navigator.clipboard.writeText path + separated UI buttons
+      forceClipboardReject = false;
+      const ctl = new DeviceFlowController({
+        beginDeviceFlow: () =>
+          Promise.resolve({
+            deviceCode: "dev_1",
+            userCode: "A9F2-8D03",
+            verificationUri: "https://github.com/login/device",
+            expiresIn: 900,
+            interval: 60
+          }),
+        pollDeviceFlowStep: () => Promise.resolve({ status: "pending" })
+      });
+
+      ctl.flow = {
+        deviceCode: "dev_1",
+        userCode: "A9F2-8D03",
+        verificationUri: "https://github.com/login/device",
+        expiresIn: 900,
+        interval: 60
+      };
+      ctl.codeCopied = false;
+
+      renderDeviceCodeCard(modalRoot, ctl, () => {
+        modalRoot.empty();
+        renderDeviceCodeCard(modalRoot, ctl, () => {});
+      });
+
+      const actRow = modalRoot.children[0].children[2];
+      const buttonLabels = actRow.children.map((b) => b.textContent);
+      assert.deepEqual(buttonLabels, ["Copy code", "Open GitHub ↗", "Cancel"]);
+      assert.equal(openedUrls.length, 0);
+
+      // Click "Copy code" -> copies A9F2-8D03 WITHOUT opening GitHub!
+      const copyClick = actRow.children[0].listeners.get("click")?.[0];
+      assert.ok(copyClick);
+      copyClick();
+      await new Promise((r) => setTimeout(r, 10));
+      assert.equal(clipboardText, "A9F2-8D03");
+      assert.equal(ctl.codeCopied, true);
+      assert.equal(openedUrls.length, 0);
+
+      // Re-rendered button shows "Copied ✓"
+      const updatedActRow = modalRoot.children[0].children[2];
+      assert.equal(updatedActRow.children[0].textContent, "Copied ✓");
+
+      // Click "Open GitHub ↗" -> opens verificationUri
+      const openClick = updatedActRow.children[1].listeners.get("click")?.[0];
+      assert.ok(openClick);
+      openClick();
+      assert.deepEqual(openedUrls, ["https://github.com/login/device"]);
+
+      ctl.cancel();
+    } finally {
+      if (prevClipboard) {
+        Object.defineProperty(globalThis.navigator, "clipboard", prevClipboard);
+      }
+      (globalThis as unknown as { open?: unknown }).open = prevOpen;
+      (globalThis as unknown as { activeDocument?: unknown }).activeDocument = prevActiveDoc;
+    }
   });
 });

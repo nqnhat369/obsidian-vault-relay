@@ -9,7 +9,7 @@ Connect a private GitHub repo with a single-repo fine-grained token, pair your p
 [![License: MIT](https://img.shields.io/badge/license-MIT-14b8a6)](LICENSE)
 [![Zero Backend](https://img.shields.io/badge/architecture-100%25%20local%20to%20GitHub-334155)](#2-five-built-in-data--secret-guardrails)
 
-[**Install via BRAT (60s)**](#option-1-install-via-brat-recommended-on-mobile--desktop) · [**Setup Guide (Token, OAuth & Edge Cases)**](docs/SETUP.md) · [**Download v3.5.0 (.zip)**](https://github.com/nqnhat369/obsidian-vault-relay/releases/latest) · [**Live Website & Comparison Guide**](https://nqnhat369.github.io/obsidian-vault-relay/) ([**Tiếng Việt**](https://nqnhat369.github.io/obsidian-vault-relay/vi/)) · [**Zero-Trust Edition (`zero-trust` branch)**](https://github.com/nqnhat369/obsidian-vault-relay/tree/zero-trust)
+[**Install via BRAT (60s)**](#option-1-install-via-brat-recommended-on-mobile--desktop) · [**Setup Guide (Token, OAuth & Edge Cases)**](docs/SETUP.md) · [**Download v3.5.1 (.zip)**](https://github.com/nqnhat369/obsidian-vault-relay/releases/latest) · [**Live Website & Comparison Guide**](https://nqnhat369.github.io/obsidian-vault-relay/) ([**Tiếng Việt**](https://nqnhat369.github.io/obsidian-vault-relay/vi/)) · [**Zero-Trust Edition (`zero-trust` branch)**](https://github.com/nqnhat369/obsidian-vault-relay/tree/zero-trust)
 
 > **100% Local-to-GitHub Architecture:** Vault Relay runs inside Obsidian and talks directly to `api.github.com` over HTTPS, guarded by an outbound URL firewall. There are zero author-operated servers, zero shared OAuth apps, and zero telemetry.
 
@@ -31,7 +31,7 @@ Vault Relay replaces the `.git` working tree with atomic REST sync directly agai
 
 ## How Vault Relay Compares *(Verified Dec 2026)*
 
-| Capability | **Vault Relay (`v3.5.0`)** | **Obsidian Sync** *(Official)* | **Obsidian Git** | **Remotely Save** |
+| Capability | **Vault Relay (`v3.5.1`)** | **Obsidian Sync** *(Official)* | **Obsidian Git** | **Remotely Save** |
 | :--- | :--- | :--- | :--- | :--- |
 | **Price** | **$0** (MIT + free private GitHub repo) | $4/mo Standard · $8/mo Plus *(billed annually)* | $0 (MIT) | $0 core · Paid PRO add-ons |
 | **Android & iOS Reliability** | **Built for Mobile & Desktop** (REST API, 10-file sleep checkpoints) | Native first-party mobile sync | Marked *"highly unstable"* on mobile in official docs (`isomorphic-git` RAM limits) | Supported via S3, Dropbox, OneDrive, WebDAV |
@@ -49,7 +49,7 @@ Vault Relay replaces the `.git` working tree with atomic REST sync directly agai
 
 ---
 
-## What You Get in v3.5.0
+## What You Get in v3.5.1
 
 ### 1. 4-Tier Pull-Based Conflict Resolution (Zero Runtime Dependencies)
 - **Tier 1 (Identical Content):** When both devices end up with the same bytes (or identical text after `CRLF`/`LF` normalization), Vault Relay updates the sync baseline with zero redundant uploads.
@@ -72,7 +72,7 @@ Vault Relay replaces the `.git` working tree with atomic REST sync directly agai
 
 ## Need Maximum Hardening? Try the Zero-Trust Edition
 
-For threat models where convenience features are unwanted attack surface, Vault Relay maintains a dedicated [**Zero-Trust Edition (`zero-trust` branch)**](https://github.com/nqnhat369/obsidian-vault-relay/tree/zero-trust) ([**Download `vault-relay-zero-trust.zip`**](https://github.com/nqnhat369/obsidian-vault-relay/releases/tag/3.4.0-zero-trust)):
+For threat models where convenience features are unwanted attack surface, Vault Relay maintains a dedicated [**Zero-Trust Edition (`zero-trust` branch)**](https://github.com/nqnhat369/obsidian-vault-relay/tree/zero-trust) ([**Download `vault-relay-zero-trust.zip`**](https://github.com/nqnhat369/obsidian-vault-relay/releases/tag/3.5.1-zero-trust)):
 
 - **Dual-Layer Outbound URL Firewall (`assertPinnedRepoUrl`):** Enforced at both the GitHub client and Obsidian's `requestUrl` transport so requests can only ever reach `https://api.github.com/repos/<owner>/<repo>`.
 - **Write-Only & Session-RAM Token Mode:** Clears pasted tokens from the DOM immediately (immune to screen-share leaks) and supports holding your fine-grained PAT purely in volatile RAM, wiped the instant Obsidian closes.
@@ -91,11 +91,11 @@ For threat models where convenience features are unwanted attack surface, Vault 
    ```
 3. Keep **"Enable after installing the plugin"** checked and tap **Add Plugin**. BRAT creates `<configDir>/plugins/vault-relay/` automatically and keeps updates 1-click simple on Android, iOS, and Desktop.
 
-### Option 2: Manual `.zip` Install (`vault-relay-3.5.0.zip`)
+### Option 2: Manual `.zip` Install (`vault-relay-3.5.1.zip`)
 
-1. Download **`vault-relay-3.5.0.zip`** from the [Latest GitHub Release](https://github.com/nqnhat369/obsidian-vault-relay/releases/latest).
+1. Download **`vault-relay-3.5.1.zip`** from the [Latest GitHub Release](https://github.com/nqnhat369/obsidian-vault-relay/releases/latest).
 2. Open your vault's `.obsidian/plugins/` folder *(or your custom `configDir/plugins/`; enable **"Show hidden files"** in your file manager)*.
-3. Extract **`vault-relay-3.5.0.zip`** so `vault-relay/` sits directly inside `plugins/`:
+3. Extract **`vault-relay-3.5.1.zip`** so `vault-relay/` sits directly inside `plugins/`:
    ```text
    <Your Vault>/
    └── .obsidian/

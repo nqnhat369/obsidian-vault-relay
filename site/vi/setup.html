@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Hướng dẫn cài Vault Relay: Token 1 kho, OAuth &amp; QR PIN</title>
-  <meta name="description" content="Hướng dẫn cài đặt Vault Relay v3.5.0 từng bước: tạo GitHub Token 1 kho, OAuth Client ID cá nhân, ghép đôi QR PIN AES-256 & cách sửa lỗi Telex/HTTP 403.">
+  <meta name="description" content="Hướng dẫn cài đặt Vault Relay v3.5.1 từng bước: tạo GitHub Token 1 kho, OAuth Client ID cá nhân, ghép đôi QR PIN AES-256 & cách sửa lỗi Telex/HTTP 403.">
   <meta http-equiv="content-language" content="vi">
   <link rel="canonical" href="https://nqnhat369.github.io/obsidian-vault-relay/vi/setup.html">
   <link rel="alternate" hreflang="en" href="https://nqnhat369.github.io/obsidian-vault-relay/setup.html">
@@ -15,14 +15,14 @@
   <meta property="og:type" content="article">
   <meta property="og:locale" content="vi_VN">
   <meta property="og:locale:alternate" content="en_US">
-  <meta property="og:title" content="Hướng dẫn cài đặt Vault Relay v3.5.0: Token 1 kho, OAuth Client ID & QR mã hóa PIN">
+  <meta property="og:title" content="Hướng dẫn cài đặt Vault Relay v3.5.1: Token 1 kho, OAuth Client ID & QR mã hóa PIN">
   <meta property="og:description" content="Cách tạo Fine-Grained Token cho 1 kho riêng tư, tạo OAuth App cá nhân, ghép đôi điện thoại bằng QR mã hóa AES-256 và khắc phục lỗi gõ mã Telex.">
   <meta property="og:url" content="https://nqnhat369.github.io/obsidian-vault-relay/vi/setup.html">
   <meta property="og:image" content="https://nqnhat369.github.io/obsidian-vault-relay/assets/og-banner-vi.png">
 
   <meta name="twitter:card" content="summary_large_image">
-  <meta name="twitter:title" content="Hướng dẫn cài đặt Vault Relay v3.5.0: Token 1 kho, OAuth Client ID & QR mã hóa PIN">
-  <meta name="twitter:description" content="Hướng dẫn cài đặt chi tiết và bảng xử lý lỗi nhanh cho Vault Relay v3.5.0 trên Máy tính, Android và iOS.">
+  <meta name="twitter:title" content="Hướng dẫn cài đặt Vault Relay v3.5.1: Token 1 kho, OAuth Client ID & QR mã hóa PIN">
+  <meta name="twitter:description" content="Hướng dẫn cài đặt chi tiết và bảng xử lý lỗi nhanh cho Vault Relay v3.5.1 trên Máy tính, Android và iOS.">
   <meta name="twitter:image" content="https://nqnhat369.github.io/obsidian-vault-relay/assets/og-banner-vi.png">
 
   <link rel="stylesheet" href="../styles.css">
@@ -50,7 +50,7 @@
       },
       {
         "@type": "Article",
-        "headline": "Hướng dẫn cài đặt Vault Relay v3.5.0: Token 1 kho, OAuth Client ID, QR mã hóa PIN & Xử lý lỗi",
+        "headline": "Hướng dẫn cài đặt Vault Relay v3.5.1: Token 1 kho, OAuth Client ID, QR mã hóa PIN & Xử lý lỗi",
         "inLanguage": "vi",
         "datePublished": "2026-12-02",
         "dateModified": "2026-12-02",
@@ -76,7 +76,7 @@
           </svg>
         </span>
         <span>Vault Relay</span>
-        <span class="brand-version">v3.5.0</span>
+        <span class="brand-version">v3.5.1</span>
       </a>
 
       <nav class="nav-links" aria-label="Điều hướng chính">
@@ -212,7 +212,7 @@
           <article class="feature-card">
             <h3>Mẹo quan trọng với bộ gõ Tiếng Việt (Telex / Unikey / EVKey)</h3>
             <p>
-              Luôn bấm <strong>Copy &amp; open GitHub ↗</strong> rồi <strong>Dán</strong> (<code class="code-tag">Ctrl+V</code> / <code class="code-tag">Cmd+V</code>) thẳng vào ô đầu tiên trên <code class="code-tag">github.com/login/device</code>. Nếu gõ tay khi đang bật Telex, hai chữ giống nhau như <code class="code-tag">EE</code> (ví dụ <code class="code-tag">5E98-07EE</code>) sẽ bị gộp dấu (<code class="code-tag">e+e → ê</code>) và xóa nhầm số ở ô OTP trước đó.
+              Luôn bấm <strong>Copy code</strong> rồi bấm <strong>Open GitHub ↗</strong> rồi <strong>Dán</strong> (<code class="code-tag">Ctrl+V</code> / <code class="code-tag">Cmd+V</code>) thẳng vào ô đầu tiên trên <code class="code-tag">github.com/login/device</code>. Nếu gõ tay khi đang bật Telex, hai chữ giống nhau như <code class="code-tag">EE</code> (ví dụ <code class="code-tag">5E98-07EE</code>) sẽ bị gộp dấu (<code class="code-tag">e+e → ê</code>) và xóa nhầm số ở ô OTP trước đó.
             </p>
           </article>
         </div>
@@ -225,7 +225,7 @@
           <div class="section-kicker">Bước 2 — Ghép đôi Android, iOS &amp; Máy tính thứ 2</div>
           <h2>Ghép đôi thiết bị bằng mã QR mã hóa PIN AES-256</h2>
           <p>
-            Cài Vault Relay trên điện thoại qua BRAT (<code class="code-tag">nqnhat369/obsidian-vault-relay</code>) hoặc giải nén <code class="code-tag">vault-relay-3.5.0.zip</code> thẳng vào <code class="code-tag">&lt;configDir&gt;/plugins/vault-relay/</code>.
+            Cài Vault Relay trên điện thoại qua BRAT (<code class="code-tag">nqnhat369/obsidian-vault-relay</code>) hoặc giải nén <code class="code-tag">vault-relay-3.5.1.zip</code> thẳng vào <code class="code-tag">&lt;configDir&gt;/plugins/vault-relay/</code>.
           </p>
         </div>
 
@@ -260,7 +260,7 @@
     <section class="section section-alt" id="tinh-huong-xung-dot">
       <div class="container">
         <div class="section-head">
-          <div class="section-kicker">Xử lý xung đột (v3.5.0)</div>
+          <div class="section-kicker">Xử lý xung đột (v3.5.1)</div>
           <h2>Bảng tham chiếu 7 tình huống xung đột thực tế</h2>
           <p>
             Vault Relay sử dụng cơ chế giải quyết xung đột 4 bậc với bản sao lưu ẩn trong <code class="code-tag">.vault-relay/conflicts/</code> (tự dọn sau <strong>30 ngày</strong>, tối đa <strong>50 bản ghi</strong> hoặc <strong>25 MB</strong>, và không bao giờ đẩy lên GitHub). Bạn có thể đổi chế độ tại <code class="code-tag">Settings → Vault Relay → Conflict resolution</code>.
@@ -349,11 +349,11 @@
               </tr>
               <tr>
                 <td><strong>Không thấy plugin trong Community plugins (Mobile)</strong></td>
-                <td class="highlight-col">Trình giải nén trên Android/iOS tạo thư mục lồng 2 lớp (<code class="code-tag">plugins/vault-relay-3.5.0/vault-relay/</code>). Di chuyển thư mục <code class="code-tag">vault-relay/</code> bên trong ra thẳng <code class="code-tag">&lt;configDir&gt;/plugins/</code> rồi khởi động lại Obsidian.</td>
+                <td class="highlight-col">Trình giải nén trên Android/iOS tạo thư mục lồng 2 lớp (<code class="code-tag">plugins/vault-relay-3.5.1/vault-relay/</code>). Di chuyển thư mục <code class="code-tag">vault-relay/</code> bên trong ra thẳng <code class="code-tag">&lt;configDir&gt;/plugins/</code> rồi khởi động lại Obsidian.</td>
               </tr>
               <tr>
                 <td><strong>Gõ mã Device Flow 8 ký tự trên GitHub bị nhảy mất số</strong></td>
-                <td class="highlight-col">Do đang bật bộ gõ Tiếng Việt Telex (<code class="code-tag">e+e → ê</code>). Hãy bấm <strong>Copy &amp; open GitHub ↗</strong> rồi <strong>Dán (Paste)</strong> vào ô đầu tiên, hoặc chuyển bàn phím sang <code class="code-tag">EN</code>.</td>
+                <td class="highlight-col">Do đang bật bộ gõ Tiếng Việt Telex (<code class="code-tag">e+e → ê</code>). Hãy bấm <strong>Copy code</strong> rồi bấm <strong>Open GitHub ↗</strong> rồi <strong>Dán (Paste)</strong> vào ô đầu tiên, hoặc chuyển bàn phím sang <code class="code-tag">EN</code>.</td>
               </tr>
               <tr>
                 <td><strong>Muốn bỏ hoàn toàn OAuth, QR và chỉ lưu token trên RAM?</strong></td>
@@ -375,7 +375,7 @@
     <div class="container">
       <div class="footer-top">
         <div>
-          <strong style="color:#FFFFFF;">Vault Relay v3.5.0</strong>
+          <strong style="color:#FFFFFF;">Vault Relay v3.5.1</strong>
           <p style="margin-top:6px; color:#94A3B8;">Đồng bộ Obsidian trực tiếp sang kho GitHub riêng tư cho Android, iOS và Máy tính (Giấy phép MIT).</p>
         </div>
         <div class="footer-links">

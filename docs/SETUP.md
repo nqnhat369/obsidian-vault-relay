@@ -63,7 +63,7 @@ Because Vault Relay ships with **zero hardcoded author Client IDs** (`DEFAULT_GI
 4. When prompted, click **Choose repo on GitHub ↗** to install your personal app on your **1 Private Vault repository**.
 
 #### Entering the 8-Character Code on GitHub
-- Click **Copy & open GitHub ↗** in Vault Relay, then **Paste (`Ctrl+V` / `Cmd+V`)** directly into the first box on `github.com/login/device` — GitHub fills all 8 boxes automatically.
+- Click **Copy code**, then **Open GitHub ↗** in Vault Relay, then **Paste (`Ctrl+V` / `Cmd+V`)** directly into the first box on `github.com/login/device` — GitHub fills all 8 boxes automatically.
 - **IME / Vietnamese Telex tip:** Avoid typing the 8-character code manually while an IME (such as Vietnamese Telex, Chinese/Japanese IME) is active. Typing repeated letters like `EE` (e.g. `5E98-07EE`) triggers IME accent composition (`e+e → ê`) and can delete the digit in the previous OTP box. Always **Paste**, or switch your keyboard to English (`EN`) first.
 
 ---
@@ -78,7 +78,7 @@ Because Vault Relay ships with **zero hardcoded author Client IDs** (`DEFAULT_GI
   1. Download `vault-relay-<version>.zip` from [GitHub Releases](https://github.com/nqnhat369/obsidian-vault-relay/releases/latest).
   2. Enable **"Show hidden files"** in your file manager and open `<Your Vault>/.obsidian/plugins/` *(or `<configDir>/plugins/` if you use a custom Obsidian config folder; create lowercase `plugins` if missing)*.
   3. Extract the zip so `vault-relay/` sits directly inside `plugins/` (`plugins/vault-relay/main.js`, `manifest.json`, `styles.css`).
-     - **Mobile unzipper note:** Some Android/iOS file managers create a double-nested folder (`vault-relay-3.5.0/vault-relay/`). Move the inner `vault-relay` folder directly into `plugins/`.
+     - **Mobile unzipper note:** Some Android/iOS file managers create a double-nested folder (`vault-relay-3.5.1/vault-relay/`). Move the inner `vault-relay` folder directly into `plugins/`.
   4. Restart Obsidian → **Settings → Community plugins** → enable **Vault Relay**.
 
 ### Pairing via Encrypted QR Code
@@ -89,7 +89,7 @@ Because Vault Relay ships with **zero hardcoded author Client IDs** (`DEFAULT_GI
 
 ---
 
-## Edge Cases Reference (Conflict Resolution in v3.5.0)
+## Edge Cases Reference (Conflict Resolution in v3.5.1)
 
 Vault Relay uses a 4-tier pull-based conflict engine with hidden backups in `.vault-relay/conflicts/` (auto-pruned at **30 days**, **50 records**, and **25 MB**, and never synced to GitHub). You can change the default policy under **Settings → Vault Relay → Conflict resolution**.
 
@@ -110,6 +110,6 @@ Vault Relay uses a 4-tier pull-based conflict engine with hidden backups in `.va
 | Symptom | Cause & Fix |
 | :--- | :--- |
 | **`Write access denied (Read-only token)` (HTTP 403)** | Your Fine-Grained PAT is missing write permission. On GitHub, edit the token → **Repository permissions → Contents** → set to **Read and write**. |
-| **Plugin doesn't appear in Community plugins (Mobile)** | Check for double-nested extraction (`plugins/vault-relay-3.5.0/vault-relay/`). Move the inner `vault-relay/` folder directly into `<configDir>/plugins/` and restart Obsidian. |
-| **Typing 8-char Device Flow code deletes a digit on GitHub** | Caused by active keyboard IME (e.g. Vietnamese Telex `e+e → ê`). Click **Copy & open GitHub ↗** and **Paste** into the first box, or switch keyboard to English (`EN`). |
+| **Plugin doesn't appear in Community plugins (Mobile)** | Check for double-nested extraction (`plugins/vault-relay-3.5.1/vault-relay/`). Move the inner `vault-relay/` folder directly into `<configDir>/plugins/` and restart Obsidian. |
+| **Typing 8-char Device Flow code deletes a digit on GitHub** | Caused by active keyboard IME (e.g. Vietnamese Telex `e+e → ê`). Click **Copy code**, then **Open GitHub ↗** and **Paste** into the first box, or switch keyboard to English (`EN`). |
 | **Want zero OAuth, zero QR, and RAM-only tokens?** | Switch to the hardened [**Zero-Trust Edition (`zero-trust` branch)**](https://github.com/nqnhat369/obsidian-vault-relay/tree/zero-trust) with outbound URL firewalling and Session-RAM-only token storage. |

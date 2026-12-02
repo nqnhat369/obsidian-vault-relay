@@ -1,11 +1,11 @@
-# Vault Relay (v3.5.0)
+# Vault Relay (v3.5.1)
 
 > Free, open-source Obsidian plugin (`isDesktopOnly: false`, 0 runtime dependencies) that syncs Markdown vaults across Android, iOS, Windows, macOS, and Linux through a user-owned private GitHub repository over GitHub's REST API, with zero local `.git` folders and zero middleman servers.
 
 ## Key Facts (Verified 2026-12-02)
 - **License & Price:** $0 forever under the MIT License (`nqnhat369/obsidian-vault-relay`).
 - **Supported Platforms:** Obsidian 1.5.0+ on Android, iOS (15+), Windows, macOS, and Linux.
-- **4-Tier Pull-Based Conflict Resolution (v3.5.0):**
+- **4-Tier Pull-Based Conflict Resolution (v3.5.1):**
   1. **Tier 1 (Identical / Normalized):** Matching bytes or `CRLF`/`LF`-identical Markdown updates baseline with zero redundant uploads.
   2. **Tier 2 (Auto 3-Way Markdown Merge):** Zero-dependency Myers O(ND) diff + sync anchors with YAML frontmatter validation and `.excalidraw.md`/`.canvas`/JSON/binary exclusion; both pre-merge copies are backed up to hidden `.vault-relay/conflicts/` with collapsible 1-tap undo.
   3. **Tier 3 (Hidden Backup Store + 4 Conflict Modes):** Supports `Smart merge & backup` (default), `Ask before replacing` (pauses only conflicting file), `Always keep this device`, and `Always use cloud`; unified modal queue with bulk actions and `Keep local` / `Use cloud` / `Keep both` (visible sibling file); auto-pruned at 30 days, 50 records, and 25 MB.
@@ -15,17 +15,17 @@
   - Automatic Public Repository Safety Lock (`private !== true` hard-blocked), third-party `<configDir>/plugins/*/data.json` & `.vault-relay/` exclusion, custom `Vault#configDir` support, First-Sync Safety Gate, Unicode `NFC` normalization, case-collision skip, `5xx` retries, and 10-file sleep checkpoints.
   - **Pair mobile (QR):** Optional 6+-character PIN (8-character auto-generated default) encrypts **only the pairing QR payload** via Web Crypto `PBKDF2 + AES-256-GCM` with a 15-minute client-verified expiry, plus a mandatory **Confirm & pair** dialog showing `owner/repo` and `branch`. Notes are stored as standard Markdown over HTTPS in your private GitHub repo (not client-side E2EE), and the GitHub token stays active until revoked or expired on GitHub.
 - **Two Editions:**
-  - **Standard Edition (`main` branch — `v3.5.0`):** Single-repo PAT, optional self-owned OAuth/GitHub App Device Flow, 4-tier conflict resolution, outbound URL firewall, and optional PIN-encrypted QR pairing.
-  - **Zero-Trust Edition (`zero-trust` branch — `3.4.0-zero-trust`):** Dual-layer pinned-repo firewall, write-only Session-RAM-only token mode, permanent private-repo lock, and physical removal of OAuth, repo-listing, and `obsidian://` URI handlers.
+  - **Standard Edition (`main` branch — `v3.5.1`):** Single-repo PAT, optional self-owned OAuth/GitHub App Device Flow, 4-tier conflict resolution, outbound URL firewall, and optional PIN-encrypted QR pairing.
+  - **Zero-Trust Edition (`zero-trust` branch — `3.5.1-zero-trust`):** Dual-layer pinned-repo firewall, write-only Session-RAM-only token mode, permanent private-repo lock, and physical removal of OAuth, repo-listing, and `obsidian://` URI handlers.
 - **Honest Scope:** Built for Markdown and text-first vaults under 10,000 files (default skip threshold 15 MB, configurable up to 50 MB). Tokens in `app.saveLocalStorage` never touch vault files, but `localStorage` is plaintext within Obsidian's shared plugin renderer — scope your PAT to 1 private repo or use the Zero-Trust Edition's Session-RAM-only mode.
 
 ## Links
-- [Homepage & Interactive Preview (English)](https://nqnhat369.github.io/obsidian-vault-relay/): Overview, interactive v3.5.0 UI preview, FAQ, and 60-second BRAT installation instructions.
+- [Homepage & Interactive Preview (English)](https://nqnhat369.github.io/obsidian-vault-relay/): Overview, interactive v3.5.1 UI preview, FAQ, and 60-second BRAT installation instructions.
 - [Trang chủ & Hướng dẫn Tiếng Việt (`vi`)](https://nqnhat369.github.io/obsidian-vault-relay/vi/): Full native Vietnamese landing page for multi-device Obsidian users.
 - [Complete Setup, Conflict Edge Cases & Troubleshooting Guide (English)](https://nqnhat369.github.io/obsidian-vault-relay/setup.html): Step-by-step fields for Single-Repo PAT, self-owned OAuth/GitHub App Client ID, PIN-encrypted QR pairing, and the 7-case Conflict Edge Cases Reference.
 - [Hướng dẫn cài đặt & Xử lý xung đột chi tiết (`vi`)](https://nqnhat369.github.io/obsidian-vault-relay/vi/setup.html): Vietnamese setup guide, 7-case conflict reference, and Vietnamese Telex IME tips.
-- [2026 Obsidian Sync Comparison Guide (English)](https://nqnhat369.github.io/obsidian-vault-relay/compare.html): Sourced side-by-side comparison of Vault Relay v3.5.0, Official Obsidian Sync ($4-$8/mo), Obsidian Git, and Remotely Save.
+- [2026 Obsidian Sync Comparison Guide (English)](https://nqnhat369.github.io/obsidian-vault-relay/compare.html): Sourced side-by-side comparison of Vault Relay v3.5.1, Official Obsidian Sync ($4-$8/mo), Obsidian Git, and Remotely Save.
 - [Cẩm nang so sánh đồng bộ Obsidian 2026 (`vi`)](https://nqnhat369.github.io/obsidian-vault-relay/vi/compare.html): Sourced Vietnamese comparison guide.
 - [GitHub Repository (Standard Edition)](https://github.com/nqnhat369/obsidian-vault-relay): Source code, README, and BRAT install target (`nqnhat369/obsidian-vault-relay`).
-- [Zero-Trust Edition (`zero-trust` branch)](https://github.com/nqnhat369/obsidian-vault-relay/tree/zero-trust): Hardened single-repo security edition (`3.4.0-zero-trust`).
-- [Latest Release (`vault-relay-3.5.0.zip`)](https://github.com/nqnhat369/obsidian-vault-relay/releases/latest): Pre-built plugin bundle for manual installation.
+- [Zero-Trust Edition (`zero-trust` branch)](https://github.com/nqnhat369/obsidian-vault-relay/tree/zero-trust): Hardened single-repo security edition (`3.5.1-zero-trust`).
+- [Latest Release (`vault-relay-3.5.1.zip`)](https://github.com/nqnhat369/obsidian-vault-relay/releases/latest): Pre-built plugin bundle for manual installation.

@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Vault Relay Setup Guide: Single-Repo PAT, OAuth &amp; QR PIN</title>
-  <meta name="description" content="Step-by-step setup guide for Vault Relay v3.5.0: create a single-repo GitHub token, optional self-owned OAuth Client ID, AES-256 PIN QR pairing & fixes.">
+  <meta name="description" content="Step-by-step setup guide for Vault Relay v3.5.1: create a single-repo GitHub token, optional self-owned OAuth Client ID, AES-256 PIN QR pairing & fixes.">
   <meta http-equiv="content-language" content="en">
   <link rel="canonical" href="https://nqnhat369.github.io/obsidian-vault-relay/setup.html">
   <link rel="alternate" hreflang="en" href="https://nqnhat369.github.io/obsidian-vault-relay/setup.html">
@@ -22,7 +22,7 @@
 
   <meta name="twitter:card" content="summary_large_image">
   <meta name="twitter:title" content="Vault Relay Setup Guide: Single-Repo PAT, Self-Owned OAuth & Encrypted QR">
-  <meta name="twitter:description" content="Complete setup & troubleshooting guide for Vault Relay v3.5.0 on Desktop, Android, and iOS.">
+  <meta name="twitter:description" content="Complete setup & troubleshooting guide for Vault Relay v3.5.1 on Desktop, Android, and iOS.">
   <meta name="twitter:image" content="https://nqnhat369.github.io/obsidian-vault-relay/assets/og-banner.png">
 
   <link rel="stylesheet" href="./styles.css">
@@ -76,7 +76,7 @@
           </svg>
         </span>
         <span>Vault Relay</span>
-        <span class="brand-version">v3.5.0</span>
+        <span class="brand-version">v3.5.1</span>
       </a>
 
       <nav class="nav-links" aria-label="Primary">
@@ -212,7 +212,7 @@
           <article class="feature-card">
             <h3>IME / Vietnamese Telex Tip for 8-Char Device Codes</h3>
             <p>
-              Always click <strong>Copy &amp; open GitHub ↗</strong> and <strong>Paste</strong> (<code class="code-tag">Ctrl+V</code> / <code class="code-tag">Cmd+V</code>) into the first OTP box on <code class="code-tag">github.com/login/device</code>. Typing repeated letters manually (such as <code class="code-tag">EE</code> in <code class="code-tag">5E98-07EE</code>) while Vietnamese Telex or CJK IME is active can trigger accent composition (<code class="code-tag">e+e → ê</code>) and delete the previous digit.
+              Always click <strong>Copy code</strong>, then <strong>Open GitHub ↗</strong> and <strong>Paste</strong> (<code class="code-tag">Ctrl+V</code> / <code class="code-tag">Cmd+V</code>) into the first OTP box on <code class="code-tag">github.com/login/device</code>. Typing repeated letters manually (such as <code class="code-tag">EE</code> in <code class="code-tag">5E98-07EE</code>) while Vietnamese Telex or CJK IME is active can trigger accent composition (<code class="code-tag">e+e → ê</code>) and delete the previous digit.
             </p>
           </article>
         </div>
@@ -225,7 +225,7 @@
           <div class="section-kicker">Step 2 — Pair Android, iOS &amp; Second Laptops</div>
           <h2>Pair your 2nd device via AES-256 PIN QR Code</h2>
           <p>
-            Install Vault Relay on your phone via BRAT (<code class="code-tag">nqnhat369/obsidian-vault-relay</code>) or extract <code class="code-tag">vault-relay-3.5.0.zip</code> directly into <code class="code-tag">&lt;configDir&gt;/plugins/vault-relay/</code>.
+            Install Vault Relay on your phone via BRAT (<code class="code-tag">nqnhat369/obsidian-vault-relay</code>) or extract <code class="code-tag">vault-relay-3.5.1.zip</code> directly into <code class="code-tag">&lt;configDir&gt;/plugins/vault-relay/</code>.
           </p>
         </div>
 
@@ -260,7 +260,7 @@
     <section class="section section-alt" id="edge-cases">
       <div class="container">
         <div class="section-head">
-          <div class="section-kicker">Conflict Resolution (v3.5.0)</div>
+          <div class="section-kicker">Conflict Resolution (v3.5.1)</div>
           <h2>Edge Cases Reference: 7 real-world sync collisions</h2>
           <p>
             Vault Relay uses a 4-tier pull-based conflict engine with hidden backups in <code class="code-tag">.vault-relay/conflicts/</code> (auto-pruned at <strong>30 days</strong>, <strong>50 records</strong>, and <strong>25 MB</strong>, and never uploaded to GitHub). Configure the mode under <code class="code-tag">Settings → Vault Relay → Conflict resolution</code>.
@@ -349,11 +349,11 @@
               </tr>
               <tr>
                 <td><strong>Plugin doesn't appear in Community plugins (Mobile)</strong></td>
-                <td class="highlight-col">Some Android/iOS unzippers create a double-nested folder (<code class="code-tag">plugins/vault-relay-3.5.0/vault-relay/</code>). Move the inner <code class="code-tag">vault-relay/</code> folder directly into <code class="code-tag">&lt;configDir&gt;/plugins/</code> and restart Obsidian.</td>
+                <td class="highlight-col">Some Android/iOS unzippers create a double-nested folder (<code class="code-tag">plugins/vault-relay-3.5.1/vault-relay/</code>). Move the inner <code class="code-tag">vault-relay/</code> folder directly into <code class="code-tag">&lt;configDir&gt;/plugins/</code> and restart Obsidian.</td>
               </tr>
               <tr>
                 <td><strong>Typing 8-char Device Flow code deletes a digit</strong></td>
-                <td class="highlight-col">Triggered by an active keyboard IME (e.g. Vietnamese Telex <code class="code-tag">e+e → ê</code>). Click <strong>Copy &amp; open GitHub ↗</strong> and <strong>Paste</strong> into the first box, or switch your keyboard to English (<code class="code-tag">EN</code>).</td>
+                <td class="highlight-col">Triggered by an active keyboard IME (e.g. Vietnamese Telex <code class="code-tag">e+e → ê</code>). Click <strong>Copy code</strong>, then <strong>Open GitHub ↗</strong> and <strong>Paste</strong> into the first box, or switch your keyboard to English (<code class="code-tag">EN</code>).</td>
               </tr>
               <tr>
                 <td><strong>Need zero OAuth, zero QR &amp; RAM-only tokens?</strong></td>
@@ -375,7 +375,7 @@
     <div class="container">
       <div class="footer-top">
         <div>
-          <strong style="color:#FFFFFF;">Vault Relay v3.5.0</strong>
+          <strong style="color:#FFFFFF;">Vault Relay v3.5.1</strong>
           <p style="margin-top:6px; color:#94A3B8;">100% local-to-GitHub Obsidian sync for Android, iOS, and Desktop (MIT License).</p>
         </div>
         <div class="footer-links">

@@ -1,4 +1,5 @@
 import { App, Modal, Notice, setIcon } from "obsidian";
+import { copyTextToClipboard } from "./onboarding-ui.ts";
 import {
   type PairingPayload,
   decodeEncryptedPairingInput,
@@ -342,9 +343,12 @@ export class PairDeviceModal extends Modal {
           text: this.activeEncryptedUri ? "Copy encrypted pairing code" : "Copy pairing code"
         });
         copyBtn.addEventListener("click", () => {
-          void navigator.clipboard.writeText(uri).then(
-            () => new Notice("Pairing code copied — paste it in Vault Relay on your other device."),
-            () => new Notice("Could not access clipboard on this device — scan the QR code above.")
+          void copyTextToClipboard(uri).then((ok) =>
+            new Notice(
+              ok
+                ? "Pairing code copied — paste it in Vault Relay on your other device."
+                : "Could not access clipboard on this device — scan the QR code above."
+            )
           );
         });
       } else {

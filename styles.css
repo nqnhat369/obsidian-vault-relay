@@ -304,6 +304,17 @@
   padding: 6px 14px;
   border-radius: var(--vr-r-sm);
   background: var(--vr-accent-soft);
+  user-select: all;
+  -webkit-user-select: all;
+  cursor: pointer;
+}
+
+.vr-sr-copy {
+  position: fixed;
+  left: -9999px;
+  top: 0;
+  opacity: 0;
+  pointer-events: none;
 }
 
 /* QR Pairing Card & Labeled Modal Fields */
