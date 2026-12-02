@@ -69,7 +69,23 @@ export function validatePairingPayload(
  * obsidian://vault-relay-pair?d=<base64url>
  */
 export const ENCRYPTED_PAIRING_TTL_MS = 15 * 60_000;
+export const MIN_PAIRING_PIN_LENGTH = 6;
 const PBKDF2_ITERATIONS = 100_000;
+const PIN_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+
+/**
+ * Generates an unambiguous cryptographic alphanumeric PIN (default 8 chars = 40 bits of entropy)
+ * using Web Crypto so encrypted QR payloads resist offline brute-force attacks.
+ */
+export function generatePairingPin(length = 8): string {
+  const safeLen = Math.max(MIN_PAIRING_PIN_LENGTH, Math.min(32, Math.floor(length)));
+  const bytes = window.crypto.getRandomValues(new Uint8Array(safeLen));
+  let out = "";
+  for (let i = 0; i < safeLen; i++) {
+    out += PIN_ALPHABET[bytes[i] % PIN_ALPHABET.length];
+  }
+  return out;
+}
 
 function serializePayloadRecord(payload: PairingPayload, expiresAtMs?: number): Record<string, unknown> {
   const rawObj: Record<string, unknown> = {
@@ -163,8 +179,8 @@ export async function encodeEncryptedPairingUri(
   nowMs = Date.now()
 ): Promise<string> {
   const cleanPin = pin.trim();
-  if (cleanPin.length < 4) {
-    throw new Error("Enter a PIN or passphrase of at least 4 characters.");
+  if (cleanPin.length < MIN_PAIRING_PIN_LENGTH) {
+    throw new Error(`Enter a PIN or passphrase of at least ${MIN_PAIRING_PIN_LENGTH} characters.`);
   }
   const salt = window.crypto.getRandomValues(new Uint8Array(12));
   const iv = window.crypto.getRandomValues(new Uint8Array(12));

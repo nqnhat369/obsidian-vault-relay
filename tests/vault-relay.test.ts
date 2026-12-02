@@ -36,6 +36,7 @@ import {
   decodePairingInput,
   encodeEncryptedPairingUri,
   encodePairingUri,
+  generatePairingPin,
   generateQrSvg,
   isEncryptedPairingInput,
   validatePairingPayload
@@ -605,34 +606,38 @@ void describe("Vault Relay v3.4 — Security Gates, Crypto, Custom configDir & Q
 
     // Optional Web Crypto PBKDF2 + AES-256-GCM PIN encryption + 15-minute authenticated expiry (Issue #5)
     const nowMs = 1_800_000_000_000;
-    const encryptedUri = await encodeEncryptedPairingUri(
-      {
-        repo: "nqnhat369/vault",
-        branch: "main",
-        customBranchLocked: false,
-        authMethod: "manual-pat",
-        pat: "github_pat_secret_123456"
-      },
-      "9482",
-      nowMs
+    const samplePairing = {
+      repo: "nqnhat369/vault",
+      branch: "main",
+      customBranchLocked: false,
+      authMethod: "manual-pat" as const,
+      pat: "github_pat_secret_123456"
+    };
+    await assert.rejects(
+      () => encodeEncryptedPairingUri(samplePairing, "1234", nowMs),
+      /at least 6 characters/
     );
+
+    const strongPin = generatePairingPin(8);
+    assert.match(strongPin, /^[A-HJ-NP-Z2-9]{8}$/);
+    const encryptedUri = await encodeEncryptedPairingUri(samplePairing, strongPin, nowMs);
     assert.equal(isEncryptedPairingInput(encryptedUri), true);
     assert.equal(decodePairingInput(encryptedUri), null);
     assert.ok(generateQrSvg(encryptedUri, 240).startsWith("<svg "));
 
-    const unlocked = await decodeEncryptedPairingInput(encryptedUri, "9482", nowMs + 60_000);
+    const unlocked = await decodeEncryptedPairingInput(encryptedUri, strongPin, nowMs + 60_000);
     assert.equal(unlocked.repo, "nqnhat369/vault");
     assert.equal(unlocked.pat, "github_pat_secret_123456");
 
     await assert.rejects(
-      () => decodeEncryptedPairingInput(encryptedUri, "0000", nowMs + 60_000),
+      () => decodeEncryptedPairingInput(encryptedUri, "WRONGPIN", nowMs + 60_000),
       /Incorrect PIN/
     );
     await assert.rejects(
       () =>
         decodeEncryptedPairingInput(
           encryptedUri,
-          "9482",
+          strongPin,
           nowMs + ENCRYPTED_PAIRING_TTL_MS + 1000
         ),
       /expired/

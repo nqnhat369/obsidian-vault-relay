@@ -5,6 +5,7 @@ import {
   decodePairingInput,
   encodeEncryptedPairingUri,
   encodePairingUri,
+  generatePairingPin,
   generateQrSvg,
   isEncryptedPairingInput,
   validatePairingPayload
@@ -30,7 +31,7 @@ export class PairDeviceModal extends Modal {
   private countdownCaptionEl: HTMLElement | null = null;
   private unregisterModal: (() => void) | null = null;
 
-  private draftSendPin = "";
+  private draftSendPin = generatePairingPin(8);
   private activeEncryptedUri: string | null = null;
   private encryptingPin = false;
 
@@ -138,7 +139,7 @@ export class PairDeviceModal extends Modal {
         attr: {
           id: "vr-pair-unlock-pin",
           type: "password",
-          placeholder: "Enter 4+ character PIN...",
+          placeholder: "Enter 6+ character PIN...",
           autocomplete: "off"
         }
       });
@@ -265,14 +266,14 @@ export class PairDeviceModal extends Modal {
       warn.createSpan({
         text: this.activeEncryptedUri
           ? "Encrypted with AES-256-GCM and a 15-minute cryptographic expiry. Enter the same PIN on your phone to unlock."
-          : "Unencrypted QR: set an optional PIN below for AES-256 encryption + 15m expiry, or scan only in private."
+          : "Unencrypted QR: click Encrypt QR below using the auto-generated 8-character PIN for AES-256 encryption + 15m expiry, or scan only in private."
       });
 
-      // Optional PIN encryption bar
+      // Auto-generated 8-char alphanumeric PIN encryption bar
       const pinBox = root.createDiv({ cls: "vr-stage-box" });
       pinBox.createEl("label", {
         cls: "vr-field-label",
-        text: "Optional PIN (AES-256 encryption + 15m expiry)",
+        text: "Encryption PIN (6+ chars, 8-char random generated)",
         attr: { for: "vr-pair-send-pin" }
       });
       const pinRow = pinBox.createDiv({ cls: "vr-inline-create" });
@@ -280,9 +281,10 @@ export class PairDeviceModal extends Modal {
         cls: "vr-pair-input",
         attr: {
           id: "vr-pair-send-pin",
-          type: "password",
-          placeholder: "4+ character PIN...",
-          autocomplete: "off"
+          type: "text",
+          placeholder: "6+ character PIN...",
+          autocomplete: "off",
+          spellcheck: "false"
         }
       });
       sendPinInput.value = this.draftSendPin;
@@ -299,13 +301,22 @@ export class PairDeviceModal extends Modal {
         void this.handleEncryptQr();
       });
 
+      const regenPinBtn = pinRow.createEl("button", {
+        cls: "vr-btn vr-btn-sm",
+        text: "New PIN"
+      });
+      regenPinBtn.addEventListener("click", () => {
+        this.draftSendPin = generatePairingPin(8);
+        this.activeEncryptedUri = null;
+        this.render();
+      });
+
       if (this.activeEncryptedUri) {
         const clearPinBtn = pinRow.createEl("button", {
           cls: "vr-btn vr-btn-sm",
-          text: "Clear PIN"
+          text: "Use unencrypted"
         });
         clearPinBtn.addEventListener("click", () => {
-          this.draftSendPin = "";
           this.activeEncryptedUri = null;
           this.startTimerIfSending();
           this.render();
