@@ -1,0 +1,636 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Vault Relay — Đồng bộ Obsidian miễn phí qua GitHub riêng tư</title>
+  <meta name="description" content="Đồng bộ kho ghi chú Obsidian giữa Android, iOS & Máy tính qua GitHub riêng tư (0đ MIT). Token 1 kho, QR mã hóa PIN AES-256, khóa kho công khai & khôi phục 1 chạm.">
+  <meta http-equiv="content-language" content="vi">
+  <link rel="canonical" href="https://nqnhat369.github.io/obsidian-vault-relay/vi/">
+  <link rel="alternate" hreflang="en" href="https://nqnhat369.github.io/obsidian-vault-relay/">
+  <link rel="alternate" hreflang="vi" href="https://nqnhat369.github.io/obsidian-vault-relay/vi/">
+  <link rel="alternate" hreflang="x-default" href="https://nqnhat369.github.io/obsidian-vault-relay/">
+  <link rel="icon" type="image/svg+xml" href="../assets/favicon.svg">
+
+  <!-- Open Graph / Social Card -->
+  <meta property="og:type" content="website">
+  <meta property="og:locale" content="vi_VN">
+  <meta property="og:locale:alternate" content="en_US">
+  <meta property="og:site_name" content="Vault Relay">
+  <meta property="og:title" content="Vault Relay v3.4.1 — Đồng bộ Obsidian trên Điện thoại & Máy tính qua GitHub riêng tư">
+  <meta property="og:description" content="Kết nối token giới hạn 1 kho GitHub riêng tư, ghép đôi iPhone/Android bằng mã QR mã hóa PIN AES-256 có xác nhận và đồng bộ trực tiếp với chi phí 0đ/tháng.">
+  <meta property="og:url" content="https://nqnhat369.github.io/obsidian-vault-relay/vi/">
+  <meta property="og:image" content="https://nqnhat369.github.io/obsidian-vault-relay/assets/og-banner-vi.png">
+  <meta property="og:image:width" content="1280">
+  <meta property="og:image:height" content="640">
+
+  <!-- Twitter Card -->
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="Vault Relay v3.4.1 — Đồng bộ Obsidian trên Điện thoại & Máy tính qua GitHub riêng tư">
+  <meta name="twitter:description" content="Đồng bộ Obsidian không cần thư mục .git: Token 1 kho, QR mã hóa PIN AES-256, chặn lộ plugins/*/data.json và khôi phục 1 chạm (MIT).">
+  <meta name="twitter:image" content="https://nqnhat369.github.io/obsidian-vault-relay/assets/og-banner-vi.png">
+
+  <link rel="stylesheet" href="../styles.css">
+
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@graph": [
+      {
+        "@type": "WebSite",
+        "@id": "https://nqnhat369.github.io/obsidian-vault-relay/vi/#website",
+        "name": "Vault Relay",
+        "inLanguage": "vi",
+        "url": "https://nqnhat369.github.io/obsidian-vault-relay/vi/"
+      },
+      {
+        "@type": "SoftwareApplication",
+        "@id": "https://nqnhat369.github.io/obsidian-vault-relay/vi/#software",
+        "name": "Vault Relay",
+        "inLanguage": "vi",
+        "applicationCategory": "ProductivityApplication",
+        "operatingSystem": "Android, iOS, Windows, macOS, Linux",
+        "softwareVersion": "3.4.1",
+        "dateModified": "2026-12-02",
+        "license": "https://opensource.org/licenses/MIT",
+        "url": "https://nqnhat369.github.io/obsidian-vault-relay/vi/",
+        "codeRepository": "https://github.com/nqnhat369/obsidian-vault-relay",
+        "downloadUrl": "https://github.com/nqnhat369/obsidian-vault-relay/releases/latest",
+        "description": "Plugin Obsidian miễn phí, mã nguồn mở (MIT) giúp đồng bộ kho ghi chú Markdown giữa Android, iOS và Máy tính qua kho GitHub riêng tư bằng REST API mà không tạo thư mục .git cục bộ.",
+        "offers": {
+          "@type": "Offer",
+          "price": "0",
+          "priceCurrency": "USD"
+        },
+        "author": {
+          "@type": "Person",
+          "name": "nqnhat369",
+          "url": "https://github.com/nqnhat369"
+        }
+      },
+      {
+        "@type": "FAQPage",
+        "@id": "https://nqnhat369.github.io/obsidian-vault-relay/vi/#faq",
+        "mainEntity": [
+          {
+            "@type": "Question",
+            "name": "GitHub token được lưu ở đâu và ranh giới bảo mật thực tế là gì?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "Vault Relay lưu token trong bộ nhớ cục bộ của Obsidian (app.saveLocalStorage) nên tuyệt đối không ghi vào file Markdown hay data.json của vault. Vì WebView của Obsidian lưu localStorage dạng văn bản thuần dùng chung giữa các plugin đã bật, hãy dùng Fine-Grained PAT chỉ cấp quyền Contents (Read and write) cho đúng 1 kho riêng tư, hoặc dùng bản Zero-Trust ở chế độ chỉ lưu trên RAM."
+            }
+          },
+          {
+            "@type": "Question",
+            "name": "Ghép đôi QR bằng mã PIN AES-256 bảo vệ token như thế nào?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "Khi đặt mã PIN từ 6 ký tự trở lên (mặc định tự sinh 8 ký tự chữ-số) trong mục Pair mobile (QR), Vault Relay mã hóa gói dữ liệu QR bằng Web Crypto PBKDF2 + AES-256-GCM kèm hạn sử dụng mật mã 15 phút. Liên kết obsidian://vault-relay-pair đến máy điện thoại luôn hiện bảng xác nhận tên kho và nhánh trước khi bạn bấm Confirm & pair."
+            }
+          },
+          {
+            "@type": "Question",
+            "name": "Nếu sửa cùng một ghi chú trên hai máy khi mất mạng thì sao?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "Vault Relay dùng cơ chế Ưu tiên Thiết bị Đang đồng bộ (Active-Node Priority): các ghi chú chưa đụng tới tự tải về, còn ghi chú vừa sửa trên máy hiện tại đẩy lên gọn gàng mà không tạo file (conflict) rác, kèm nút Restore 1 chạm và liên kết History trên GitHub nếu có bản trên mây mới hơn bị thay thế."
+            }
+          }
+        ]
+      }
+    ]
+  }
+  </script>
+</head>
+<body>
+  <header class="site-header">
+    <div class="container nav-inner">
+      <a class="brand-link" href="./" id="vi-nav-brand">
+        <span class="brand-mark" aria-hidden="true">
+          <svg width="20" height="20" viewBox="0 0 64 64" fill="none">
+            <path d="M16 23H44M44 23L36 15M44 23L36 31" stroke="#2DD4BF" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round"/>
+            <path d="M48 41H20M20 41L28 33M20 41L28 49" stroke="#FB923C" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>
+        </span>
+        <span>Vault Relay</span>
+        <span class="brand-version">v3.4.1</span>
+      </a>
+
+      <nav class="nav-links" aria-label="Điều hướng chính">
+        <a href="#vault-relay-la-gi" id="vi-nav-why">Tổng quan</a>
+        <a href="#so-sanh" id="vi-nav-compare">So sánh</a>
+        <a href="#phien-ban" id="vi-nav-editions">Zero-Trust</a>
+        <a href="#cai-dat" id="vi-nav-install">Cài đặt (60s)</a>
+        <a href="./compare.html" id="vi-nav-deep-compare">Cẩm nang 2026</a>
+      </nav>
+
+      <div class="nav-actions">
+        <div class="lang-switch" role="group" aria-label="Chọn ngôn ngữ">
+          <a class="lang-option" href="../" hreflang="en" lang="en" id="vi-nav-lang-en" title="Switch to English">EN</a>
+          <span class="lang-option" aria-current="true" lang="vi">VI</span>
+        </div>
+        <a class="btn btn-sm btn-secondary nav-github-btn" href="https://github.com/nqnhat369/obsidian-vault-relay" id="vi-nav-github">
+          <svg class="icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 .5C5.65.5.5 5.65.5 12c0 5.08 3.29 9.39 7.86 10.91.58.11.79-.25.79-.56 0-.28-.01-1.02-.02-2-3.2.7-3.88-1.54-3.88-1.54-.52-1.33-1.28-1.68-1.28-1.68-1.05-.71.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.76 2.7 1.25 3.36.96.1-.75.4-1.25.73-1.54-2.55-.29-5.24-1.28-5.24-5.69 0-1.26.45-2.29 1.19-3.1-.12-.29-.52-1.46.11-3.05 0 0 .97-.31 3.18 1.18a11.1 11.1 0 0 1 5.8 0c2.2-1.49 3.17-1.18 3.17-1.18.63 1.59.23 2.76.11 3.05.74.81 1.19 1.84 1.19 3.1 0 4.42-2.69 5.39-5.26 5.68.41.36.78 1.06.78 2.14 0 1.55-.01 2.79-.01 3.17 0 .31.21.68.8.56A11.51 11.51 0 0 0 23.5 12C23.5 5.65 18.35.5 12 .5Z"/></svg>
+          <span>GitHub</span>
+        </a>
+        <a class="btn btn-sm btn-primary" href="#cai-dat" id="vi-nav-install-cta">Cài miễn phí</a>
+      </div>
+    </div>
+  </header>
+
+  <main>
+    <!-- Hero Section -->
+    <section class="hero">
+      <div class="container hero-grid">
+        <div>
+          <div class="hero-meta">Android · iOS · Windows · macOS · Linux</div>
+          <h1>Đồng bộ Obsidian giữa Điện thoại và Máy tính qua kho GitHub riêng tư của bạn</h1>
+          <p class="hero-lead">
+            Kết nối bằng token giới hạn 1 kho riêng tư, ghép đôi iPhone/Android qua mã QR mã hóa PIN AES-256 có xác nhận và lưu trọn lịch sử ghi chú với chi phí 0đ/tháng. Hoạt động thẳng qua GitHub REST API nên điện thoại không bao giờ bị treo vì thư mục <code class="code-tag">.git</code>.
+          </p>
+
+          <div class="brat-copy-box">
+            <div class="brat-copy-label">
+              <span class="brat-copy-kicker">Cài nhanh qua Obsidian BRAT</span>
+              <span class="brat-copy-slug">nqnhat369/obsidian-vault-relay</span>
+            </div>
+            <button type="button" class="btn btn-sm btn-teal" id="vi-hero-copy-brat" data-copy-brat>
+              <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+              <span data-copy-label>Sao chép mã BRAT</span>
+            </button>
+          </div>
+
+          <div class="hero-cta-row">
+            <a class="btn btn-primary" href="https://github.com/nqnhat369/obsidian-vault-relay/releases/latest" id="vi-hero-download-zip">
+              <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+              <span>Tải bản v3.4.1 (.zip)</span>
+            </a>
+            <a class="btn btn-secondary" href="https://github.com/nqnhat369/obsidian-vault-relay" id="vi-hero-view-repo">
+              <span>Xem mã nguồn trên GitHub</span>
+            </a>
+          </div>
+
+          <div class="trust-strip">
+            <span class="trust-item">
+              <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+              <span>Không máy chủ trung gian</span>
+            </span>
+            <span class="trust-item">
+              <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+              <span>Khóa kho Công khai &amp; data.json</span>
+            </span>
+            <span class="trust-item">
+              <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>
+              <span>Mã nguồn mở MIT</span>
+            </span>
+          </div>
+        </div>
+
+        <!-- Interactive Live UI Explorer -->
+        <div class="demo-shell" aria-label="Xem thử giao diện plugin">
+          <div class="demo-tabs" role="tablist" aria-label="Các màn hình Vault Relay">
+            <button type="button" role="tab" id="demo-tab-sync" aria-selected="true" aria-controls="demo-panel-sync" data-demo-target="sync" class="demo-tab">1. Đồng bộ</button>
+            <button type="button" role="tab" id="demo-tab-token" aria-selected="false" aria-controls="demo-panel-token" data-demo-target="token" tabindex="-1" class="demo-tab">2. Token 1 kho</button>
+            <button type="button" role="tab" id="demo-tab-qr" aria-selected="false" aria-controls="demo-panel-qr" data-demo-target="qr" tabindex="-1" class="demo-tab">3. QR AES-256</button>
+            <button type="button" role="tab" id="demo-tab-safety" aria-selected="false" aria-controls="demo-panel-safety" data-demo-target="safety" tabindex="-1" class="demo-tab">4. 5 chốt bảo vệ</button>
+          </div>
+
+          <div class="obs-frame">
+            <div class="obs-frame-top">
+              <div class="obs-dots" aria-hidden="true"><span></span><span></span><span></span></div>
+              <span>Obsidian — Vault Relay v3.4.1</span>
+              <span class="m-mono">iOS 15+ &amp; Desktop</span>
+            </div>
+
+            <!-- Panel 1: Daily Sync -->
+            <div class="obs-frame-body" role="tabpanel" id="demo-panel-sync" aria-labelledby="demo-tab-sync" data-demo-panel="sync">
+              <div class="m-topo">
+                <div class="m-nodes">
+                  <span class="m-pill active">Laptop</span>
+                  <span aria-hidden="true">⇄</span>
+                  <span class="m-pill m-mono">nqnhat/private-vault</span>
+                </div>
+                <span class="m-badge-ok">Private Lock On</span>
+              </div>
+
+              <div class="m-box">
+                <div class="m-steps">
+                  <span>● Check</span>
+                  <span>● Sync</span>
+                  <span class="current">● Saved</span>
+                </div>
+                <div class="m-track"><div class="m-track-fill"></div></div>
+                <div style="display:flex; justify-content:space-between; font-size:0.83rem; font-weight:600;">
+                  <span>All notes synced</span>
+                  <span class="m-mono" style="color:var(--obs-muted);">↓ 1 · ↑ 2</span>
+                </div>
+              </div>
+
+              <div class="m-list">
+                <div class="m-row"><span class="m-pull">↓</span><span>Inbox/GhiNhanhTrenDienThoai.md</span><span class="m-note">tải về</span></div>
+                <div class="m-row"><span class="m-push">↑</span><span>Daily/2026-12-02.md</span><span class="m-note">đẩy lên</span></div>
+                <div class="m-row"><span class="m-push">↑</span><span>HocTap/DeCuong.md</span><span class="m-note">đẩy lên</span></div>
+              </div>
+
+              <div class="m-restore">
+                <span class="m-mono">Drafts/NhapNhanh.md</span>
+                <div style="display:flex; gap:6px;">
+                  <span class="m-btn m-btn-sm m-btn-teal">Restore</span>
+                  <span class="m-btn m-btn-sm">History</span>
+                </div>
+              </div>
+
+              <div class="m-btn m-btn-teal" style="width:100%;">Sync now</div>
+            </div>
+
+            <!-- Panel 2: Single-Repo Fine-Grained Token -->
+            <div class="obs-frame-body" role="tabpanel" id="demo-panel-token" aria-labelledby="demo-tab-token" data-demo-panel="token" hidden>
+              <div class="m-seg">
+                <span class="active">Single-repo token</span>
+                <span>OAuth app (8-char code)</span>
+              </div>
+
+              <div class="m-box">
+                <div style="font-size:0.84rem; font-weight:600;">Quyền tối thiểu (chỉ đúng 1 kho riêng tư)</div>
+                <div style="font-size:0.78rem; color:var(--obs-muted);">Cấp quyền <strong>Contents: Read and write</strong> cho duy nhất kho vault của bạn:</div>
+                <div style="display:flex; flex-wrap:wrap; gap:8px; margin-top:2px;">
+                  <span class="m-btn m-btn-sm m-btn-teal">Single-repo token ↗</span>
+                  <span class="m-btn m-btn-sm">Classic token (all repos) ↗</span>
+                </div>
+                <label style="font-size:0.75rem; font-weight:600; margin-top:4px;" for="vi-demo-pat-preview">Dán token &amp; chọn kho riêng tư</label>
+                <input id="vi-demo-pat-preview" class="m-input" type="text" value="github_pat_11A7X9••••••••••••••••••••" readonly>
+              </div>
+
+              <div style="display:flex; gap:8px;">
+                <span class="m-btn m-btn-teal" style="flex:1;">Connect GitHub</span>
+                <span class="m-btn">Pair from laptop (QR)</span>
+              </div>
+            </div>
+
+            <!-- Panel 3: AES-256 PIN Mobile QR -->
+            <div class="obs-frame-body" role="tabpanel" id="demo-panel-qr" aria-labelledby="demo-tab-qr" data-demo-panel="qr" hidden>
+              <div class="m-seg">
+                <span class="active">Show QR code</span>
+                <span>Paste pairing code</span>
+              </div>
+
+              <div class="m-qr-grid">
+                <div class="m-qr-box">
+                  <img src="../qr-demo.svg" width="116" height="116" alt="Mã QR minh họa dẫn tới trang Vault Relay">
+                </div>
+                <div style="display:flex; flex-direction:column; gap:8px;">
+                  <div style="font-size:0.9rem; font-weight:700;">Mã PIN AES-256-GCM + Xác nhận kho</div>
+                  <p style="font-size:0.79rem; color:var(--obs-muted); line-height:1.48;">
+                    Đặt PIN từ 6 ký tự (tự sinh 8 ký tự) để mã hóa QR bằng <span class="m-mono" style="color:var(--obs-teal);">PBKDF2 + AES-256-GCM</span> (hết hạn mật mã sau 15 phút). Máy nhận luôn yêu cầu bấm <strong>Confirm &amp; pair</strong>.
+                  </p>
+                  <span class="m-badge-ok" style="align-self:flex-start;">PIN AES-256 · Hạn 15 phút</span>
+                </div>
+              </div>
+
+              <div class="m-btn" style="width:100%;">Copy pairing code</div>
+            </div>
+
+            <!-- Panel 4: Safety Gates -->
+            <div class="obs-frame-body" role="tabpanel" id="demo-panel-safety" aria-labelledby="demo-tab-safety" data-demo-panel="safety" hidden>
+              <div class="m-danger">
+                <div class="m-danger-title">Public repository blocked</div>
+                <div style="font-size:0.79rem; line-height:1.48;">
+                  Kho 'nqnhat/public-notes' đang để Công khai. Plugin tự động chặn đồng bộ và luôn loại trừ <span class="m-mono">&lt;configDir&gt;/plugins/*/data.json</span> để API key của plugin khác không lọt lên GitHub.
+                </div>
+              </div>
+
+              <div class="m-box">
+                <div style="font-size:0.83rem; font-weight:700; color:#FBBF24;">Kiểm tra lần đồng bộ đầu (2 ghi chú khác nhau)</div>
+                <div style="font-size:0.78rem; color:var(--obs-muted); line-height:1.46;">
+                  Khi ghép đôi máy thứ 2 đã có sẵn ghi chú, plugin dừng lại một lần để bạn chọn bản muốn giữ. Bản bị thay thế được cất an toàn trong Thùng rác Obsidian.
+                </div>
+                <div style="display:flex; gap:8px; margin-top:4px;">
+                  <span class="m-btn m-btn-sm m-btn-teal" style="flex:1;">Use cloud version</span>
+                  <span class="m-btn m-btn-sm" style="flex:1;">Push this device</span>
+                </div>
+              </div>
+            </div>
+
+            <div class="obs-frame-foot">
+              <span id="demo-status-text">Vault Relay: Đã đồng bộ 2 giây trước • ↓ 1 tải về · ↑ 2 đẩy lên</span>
+              <span class="m-mono">HTTPS → api.github.com</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- GEO Direct-Answer Definition Block + Problem/Solution -->
+    <section class="section" id="vault-relay-la-gi">
+      <div class="container">
+        <div class="answer-block">
+          <h2>Vault Relay là gì?</h2>
+          <p>
+            <strong>Vault Relay (v3.4.1)</strong> là plugin cộng đồng miễn phí, mã nguồn mở (MIT) cho Obsidian (<code class="code-tag">isDesktopOnly: false</code>) giúp đồng bộ kho ghi chú Markdown giữa Android, iOS, Windows, macOS và Linux trực tiếp với kho GitHub riêng tư của bạn qua GitHub REST API. Plugin loại bỏ hoàn toàn thư mục <code class="code-tag">.git</code> cục bộ dễ gây treo RAM trên điện thoại, giữ đủ lịch sử commit trên GitHub và không đi qua bất kỳ máy chủ trung gian nào.
+          </p>
+        </div>
+
+        <div class="section-head">
+          <div class="section-kicker">Giải quyết đúng nỗi đau đa thiết bị</div>
+          <h2>Vì sao đồng bộ Obsidian giữa điện thoại và laptop miễn phí thường rất vất vả?</h2>
+          <p>
+            Đặc biệt khi bạn dùng kết hợp <strong>Laptop Windows + iPhone/iPad</strong> hoặc <strong>MacBook + Android</strong>, các cách miễn phí quen thuộc thường vướng 3 rào cản lớn.
+          </p>
+        </div>
+
+        <div class="cards-3">
+          <article class="feature-card">
+            <div class="card-icon" aria-hidden="true">
+              <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="5" y="2" width="14" height="20" rx="2"/><line x1="12" y1="18" x2="12.01" y2="18"/></svg>
+            </div>
+            <h3>Loại bỏ lỗi treo RAM do thư mục .git trên điện thoại</h3>
+            <p>
+              iOS và Android không chạy được Git gốc nên các plugin dùng <code class="code-tag">isomorphic-git</code> phải quét hàng nghìn file trong bộ nhớ WebView. Vault Relay gọi thẳng GitHub REST API, lưu mốc tiến trình mỗi 10 file, đối chiếu lại SHA-1 khi sửa bài giữa chừng và tự thử lại khi gặp lỗi <code class="code-tag">5xx</code>.
+            </p>
+          </article>
+
+          <article class="feature-card">
+            <div class="card-icon" aria-hidden="true">
+              <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/></svg>
+            </div>
+            <h3>Khôi phục 1 chạm thay vì đẻ file (conflict) rác</h3>
+            <p>
+              Ghi chú mới từ máy khác tự động tải về (<code class="code-tag">↓</code>). Ghi chú bạn vừa sửa trên máy đang cầm được ưu tiên đẩy lên (<code class="code-tag">↑</code>) mà không tạo file trùng lặp, kèm nút <strong>Restore</strong> 1 chạm nếu cần lấy lại bản trên mây trước đó.
+            </p>
+          </article>
+
+          <article class="feature-card">
+            <div class="card-icon" aria-hidden="true">
+              <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+            </div>
+            <h3>5 chốt bảo vệ dữ liệu, dấu tiếng Việt &amp; API key</h3>
+            <p>
+              Khóa cứng kho Công khai, tự động loại trừ <code class="code-tag">plugins/*/data.json</code> (tránh lộ key OpenAI/Readwise/S3 của plugin khác), tôn trọng thư mục cấu hình tùy chỉnh <code class="code-tag">Vault#configDir</code>, chuẩn hóa dấu tiếng Việt Unicode <code class="code-tag">NFC</code> và chặn đè file trùng tên khác hoa/thường.
+            </p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- Comparison Section -->
+    <section class="section section-alt" id="so-sanh">
+      <div class="container">
+        <div class="section-head">
+          <div class="section-kicker">So sánh minh bạch (Kiểm chứng tháng 12/2026)</div>
+          <h2>Đặt cạnh Obsidian Sync, Obsidian Git và Remotely Save</h2>
+          <p>
+            Mỗi công cụ phù hợp một nhu cầu khác nhau. Xem phân tích chi tiết kèm nguồn gốc tại <a href="./compare.html">Cẩm nang so sánh đồng bộ Obsidian 2026</a>.
+          </p>
+        </div>
+
+        <div class="table-wrap">
+          <table class="comp-table">
+            <thead>
+              <tr>
+                <th scope="col">Tiêu chí</th>
+                <th scope="col" class="highlight-col">Vault Relay (v3.4.1)</th>
+                <th scope="col">Obsidian Sync (Chính chủ)</th>
+                <th scope="col">Obsidian Git</th>
+                <th scope="col">Remotely Save</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><strong>Chi phí hằng năm</strong></td>
+                <td class="highlight-col"><strong>0đ</strong> (MIT + kho GitHub riêng tư miễn phí)</td>
+                <td>$48/năm gói Standard · $96/năm gói Plus</td>
+                <td>0đ (MIT)</td>
+                <td>0đ bản cơ bản · Thu phí gói PRO</td>
+              </tr>
+              <tr>
+                <td><strong>Độ ổn định Android &amp; iOS</strong></td>
+                <td class="highlight-col"><strong>Thiết kế riêng cho Mobile &amp; PC</strong> (REST API + lưu mốc 10 file)</td>
+                <td>Đồng bộ chính chủ ổn định</td>
+                <td>Tài liệu gốc cảnh báo <em>"rất không ổn định"</em> trên điện thoại</td>
+                <td>Hỗ trợ qua S3, Dropbox, OneDrive, WebDAV</td>
+              </tr>
+              <tr>
+                <td><strong>Kết nối &amp; Ghép đôi</strong></td>
+                <td class="highlight-col"><strong>Token giới hạn 1 kho</strong> + <strong>QR mã hóa PIN AES-256</strong> có xác nhận</td>
+                <td>Đăng nhập tài khoản Obsidian</td>
+                <td>Cần clone <code class="code-tag">.git</code>, tạo token &amp; cấu hình merge</td>
+                <td>Cần khóa S3, máy chủ WebDAV hoặc OAuth</td>
+              </tr>
+              <tr>
+                <td><strong>Lưu vào GitHub riêng tư</strong></td>
+                <td class="highlight-col"><strong>Có</strong> (không tạo thư mục <code class="code-tag">.git</code> trong vault)</td>
+                <td>Lưu trên máy chủ Obsidian</td>
+                <td>Có (bắt buộc giữ thư mục <code class="code-tag">.git</code> cục bộ)</td>
+                <td>Không có trong danh sách dịch vụ hỗ trợ</td>
+              </tr>
+              <tr>
+                <td><strong>Mã hóa đầu cuối (E2EE)</strong></td>
+                <td class="highlight-col">Truyền HTTPS vào kho GitHub riêng tư (đọc được trên GitHub)</td>
+                <td>Có (hỗ trợ mật khẩu tự đặt)</td>
+                <td>File Git thường (trừ khi cài git-crypt trên PC)</td>
+                <td>Hỗ trợ mã hóa mật khẩu kiểu rclone</td>
+              </tr>
+              <tr>
+                <td><strong>Phù hợp nhất cho</strong></td>
+                <td class="highlight-col"><strong>Người dùng Điện thoại + Laptop muốn đồng bộ GitHub riêng tư 0đ, an toàn</strong></td>
+                <td>Nhóm dùng chung vault hoặc cần E2EE tuyệt đối</td>
+                <td>Lập trình viên chỉ dùng trên PC cần chia nhánh Git</td>
+                <td>Người đã có sẵn bucket S3 / Cloudflare R2 / WebDAV</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- Standard vs Zero-Trust Editions -->
+    <section class="section" id="phien-ban">
+      <div class="container">
+        <div class="section-head">
+          <div class="section-kicker">Hai phiên bản cho hai mức bảo mật</div>
+          <h2>Chọn đúng sự cân bằng giữa tiện lợi hằng ngày và bảo mật tối đa</h2>
+          <p>
+            Đa số người dùng đa thiết bị cài bản Tiêu chuẩn từ nhánh <code class="code-tag">main</code>. Nếu bạn làm việc trong môi trường đòi hỏi kiểm soát bề mặt kết nối khắt khe nhất, hãy chọn nhánh <code class="code-tag">zero-trust</code>.
+          </p>
+        </div>
+
+        <div class="editions-grid">
+          <div class="edition-panel">
+            <div>
+              <span class="edition-badge">Nhánh main • v3.4.1 (Khuyên dùng)</span>
+              <h3>Phiên bản Tiêu chuẩn (Standard)</h3>
+              <p style="color:var(--color-muted); margin-top:6px;">
+                Nhanh gọn, ít đặc quyền thừa cho nhu cầu ghi chú trên Laptop, Android và iOS.
+              </p>
+              <ul class="check-list">
+                <li>
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>
+                  <span>Mặc định dùng Token giới hạn 1 kho riêng tư (hoặc OAuth / GitHub App tự làm mới mã <code class="code-tag">ghr_</code>)</span>
+                </li>
+                <li>
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>
+                  <span>Ghép đôi QR mã hóa PIN <strong>AES-256-GCM</strong> (hạn 15 phút) + hộp thoại xác nhận <strong>Confirm &amp; pair</strong></span>
+                </li>
+                <li>
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>
+                  <span>Chốt chặn kho Công khai + tự loại trừ <code class="code-tag">plugins/*/data.json</code> của plugin thứ ba</span>
+                </li>
+                <li>
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>
+                  <span>Cập nhật 1 chạm qua Obsidian BRAT</span>
+                </li>
+              </ul>
+            </div>
+            <a class="btn btn-teal" href="#cai-dat" id="vi-edition-standard-cta">Cài bản Tiêu chuẩn</a>
+          </div>
+
+          <div class="edition-panel zero-trust">
+            <div>
+              <span class="edition-badge">Nhánh zero-trust • 3.4.0-zero-trust</span>
+              <h3>Phiên bản Zero-Trust Cá nhân</h3>
+              <p style="margin-top:6px;">
+                Loại bỏ tận gốc trong mã nguồn mọi kết nối phụ để giữ bề mặt bảo mật nhỏ nhất.
+              </p>
+              <ul class="check-list">
+                <li>
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>
+                  <span>Tường lửa URL hai lớp (<code class="code-tag" style="background:#1E293B; color:#E2E8F0;">assertPinnedRepoUrl</code>) khóa cứng vào đúng 1 kho duy nhất</span>
+                </li>
+                <li>
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>
+                  <span>Ô nhập token một chiều + chế độ <strong>Chỉ lưu trên RAM</strong> tự xóa sạch ngay khi đóng Obsidian</span>
+                </li>
+                <li>
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>
+                  <span>Đã xóa hoàn toàn OAuth, API liệt kê kho, mã QR và trình nhận liên kết <code class="code-tag" style="background:#1E293B; color:#E2E8F0;">obsidian://</code></span>
+                </li>
+                <li>
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>
+                  <span>Khóa vĩnh viễn chỉ cho phép kho Private trong code, không có nút tắt</span>
+                </li>
+              </ul>
+            </div>
+            <div style="display:flex; flex-wrap:wrap; gap:10px;">
+              <a class="btn btn-teal" style="flex:1;" href="https://github.com/nqnhat369/obsidian-vault-relay/releases/tag/3.4.0-zero-trust" id="vi-edition-zerotrust-zip">Tải bản Zero-Trust (.zip)</a>
+              <a class="btn btn-secondary" href="https://github.com/nqnhat369/obsidian-vault-relay/tree/zero-trust" id="vi-edition-zerotrust-cta">Xem nhánh code ↗</a>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 60-Second Install Section -->
+    <section class="section section-alt" id="cai-dat">
+      <div class="container">
+        <div class="section-head">
+          <div class="section-kicker">Bắt đầu đồng bộ chưa đầy 1 phút</div>
+          <h2>Cách cài đặt Vault Relay trên Máy tính, Android và iOS</h2>
+          <p>
+            Cài qua <strong>BRAT</strong> giúp điện thoại tự tạo thư mục <code class="code-tag">&lt;configDir&gt;/plugins/vault-relay/</code> mà không cần mở trình quản lý file. Thích cài thủ công? Tải trực tiếp <a href="https://github.com/nqnhat369/obsidian-vault-relay/releases/latest">vault-relay-3.4.1.zip</a>.
+          </p>
+        </div>
+
+        <div class="steps-grid">
+          <div class="step-card">
+            <span class="step-num">1</span>
+            <h3>Thêm qua BRAT trong Obsidian</h3>
+            <p>
+              Cài plugin <strong>BRAT</strong> trong Community Plugins của Obsidian, bấm <strong>Add Beta plugin</strong> và dán:
+            </p>
+            <pre class="pre-block">nqnhat369/obsidian-vault-relay</pre>
+            <button type="button" class="btn btn-sm btn-secondary" style="margin-top:12px; width:100%;" id="vi-install-copy-brat" data-copy-brat>
+              <span data-copy-label>Sao chép đường dẫn Repo</span>
+            </button>
+          </div>
+
+          <div class="step-card">
+            <span class="step-num">2</span>
+            <h3>Kết nối 1 kho riêng tư</h3>
+            <p>
+              Mở biểu tượng <strong>Vault Relay</strong>, ở tab <strong>Single-repo token</strong> bấm <strong>Single-repo token ↗</strong>, cấp quyền <strong>Contents: Read and write</strong> cho duy nhất kho vault của bạn rồi dán token vào.
+            </p>
+          </div>
+
+          <div class="step-card">
+            <span class="step-num">3</span>
+            <h3>Quét QR + Xác nhận trên điện thoại</h3>
+            <p>
+              Trên laptop mở <code class="code-tag">Settings → Vault Relay → Pair mobile (QR)</code> (có thể đặt thêm mã PIN AES-256), quét bằng camera điện thoại, kiểm tra đúng tên kho rồi bấm <strong>Confirm &amp; pair</strong>.
+            </p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- FAQ & Honest Limitations -->
+    <section class="section" id="hoi-dap">
+      <div class="container">
+        <div class="section-head">
+          <div class="section-kicker">Giới hạn rõ ràng &amp; Giải đáp</div>
+          <h2>Câu hỏi thường gặp</h2>
+          <p>Thông tin minh bạch về ranh giới bảo mật của <code class="code-tag">localStorage</code>, mã hóa QR bằng PIN, dung lượng file hỗ trợ và xử lý sửa bài khi ngoại tuyến.</p>
+        </div>
+
+        <div class="faq-list">
+          <details class="faq-item">
+            <summary>GitHub token được lưu ở đâu và ranh giới bảo mật thực tế là gì?</summary>
+            <p>
+              Vault Relay lưu token trong bộ nhớ cục bộ của Obsidian (<code class="code-tag">app.saveLocalStorage</code>) nên tuyệt đối không ghi vào file Markdown hay file <code class="code-tag">data.json</code> trong vault. Tuy nhiên, vì WebView của Obsidian lưu <code class="code-tag">localStorage</code> dạng văn bản thuần và dùng chung giữa các plugin cộng đồng đã bật, một plugin không đáng tin cậy khác trên cùng máy vẫn có thể đọc được. Hãy hạn chế rủi ro bằng cách dùng <strong>Fine-Grained PAT giới hạn đúng 1 kho vault</strong>, hoặc chuyển sang <a href="https://github.com/nqnhat369/obsidian-vault-relay/tree/zero-trust">Phiên bản Zero-Trust</a> ở chế độ <strong>Chỉ lưu trên RAM</strong> (tự xóa sạch khi tắt Obsidian).
+            </p>
+          </details>
+
+          <details class="faq-item">
+            <summary>Ghép đôi QR bằng mã PIN AES-256 bảo vệ token như thế nào?</summary>
+            <p>
+              Khi bạn đặt mã PIN tùy chọn từ 6 ký tự trở lên (mặc định tự sinh 8 ký tự chữ-số) trong mục <strong>Pair mobile (QR)</strong>, plugin mã hóa gói dữ liệu QR bằng <code class="code-tag">Web Crypto PBKDF2 + AES-256-GCM</code> và gắn hạn sử dụng mật mã 15 phút. Liên kết <code class="code-tag">obsidian://vault-relay-pair</code> khi mở trên điện thoại luôn hiện bảng xác nhận tên kho và nhánh trước khi bạn bấm <strong>Confirm &amp; pair</strong>. Nếu không đặt PIN, bộ đếm 60 giây chỉ ẩn mã QR khỏi màn hình chống nhìn trộm chứ không hủy hiệu lực token trên GitHub.
+            </p>
+          </details>
+
+          <details class="faq-item">
+            <summary>Chuyện gì xảy ra nếu tôi sửa cùng một ghi chú trên cả hai máy khi mất mạng?</summary>
+            <p>
+              Vault Relay áp dụng cơ chế Ưu tiên Thiết bị Đang đồng bộ (Active-Node Priority) thay vì chèn ký tự xung đột Git vào bài viết: các file chưa đụng tới tự tải về (<code class="code-tag">↓</code>), còn file vừa sửa trên thiết bị hiện tại đẩy lên gọn gàng (<code class="code-tag">↑</code>) mà không tạo file <code class="code-tag">(conflict-...)</code> rác. Ngay khi có bản trên mây mới hơn bị ghi đè, cửa sổ hiện nút <strong>Restore</strong> 1 chạm và liên kết xem lịch sử <strong>History</strong> trên GitHub.
+            </p>
+          </details>
+
+          <details class="faq-item">
+            <summary>Vault Relay hỗ trợ quy mô kho ghi chú và dung lượng đính kèm bao nhiêu?</summary>
+            <p>
+              Plugin được thiết kế cho các kho ghi chú văn bản dưới <code class="code-tag">10.000</code> file (Markdown, Canvas, Excalidraw, PDF và ảnh thường ngày). Mặc định plugin bỏ qua file nặng trên <code class="code-tag">15 MB</code> (có thể chỉnh tối đa lên <code class="code-tag">50 MB</code>); không dành cho kho chứa phim thô hay dữ liệu hàng chục GB.
+            </p>
+          </details>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container">
+      <div class="footer-top">
+        <div>
+          <strong style="color:#FFFFFF; font-size:1.05rem;">Vault Relay v3.4.1</strong>
+          <p style="margin-top:6px; color:#94A3B8; max-width:48ch;">
+            Đồng bộ Obsidian sang kho GitHub riêng tư không cần thư mục .git cho Android, iOS và Máy tính. Miễn phí và mã nguồn mở theo giấy phép MIT.
+          </p>
+        </div>
+
+        <div class="footer-links">
+          <a href="../" hreflang="en" lang="en" id="vi-footer-en">English</a>
+          <a href="https://github.com/nqnhat369/obsidian-vault-relay" id="vi-footer-repo">GitHub Repository</a>
+          <a href="https://github.com/nqnhat369/obsidian-vault-relay/releases/latest" id="vi-footer-releases">Tải bản .zip</a>
+          <a href="https://github.com/nqnhat369/obsidian-vault-relay/tree/zero-trust" id="vi-footer-zerotrust">Nhánh Zero-Trust</a>
+          <a href="./compare.html" id="vi-footer-compare">So sánh đồng bộ 2026</a>
+          <a href="../llms.txt" id="vi-footer-llms">llms.txt</a>
+          <a href="https://github.com/nqnhat369/obsidian-vault-relay/blob/main/DISCLAIMER.md" id="vi-footer-disclaimer">Miễn trừ trách nhiệm</a>
+        </div>
+      </div>
+
+      <div class="disclaimer-box">
+        <strong>Tuyên bố miễn trừ trách nhiệm:</strong> Vault Relay là dự án mã nguồn mở độc lập theo giấy phép MIT, không trực thuộc hay được tài trợ bởi Dynalist Inc. (Obsidian) hoặc GitHub, Inc. Phần mềm được cung cấp nguyên trạng ("AS IS") không kèm bất kỳ bảo đảm nào. Mọi quá trình đồng bộ diễn ra trực tiếp giữa thiết bị của bạn và tài khoản GitHub mà không qua máy chủ trung gian hay thu thập dữ liệu của tác giả. Hãy luôn duy trì bản sao lưu ngoại tuyến độc lập cho Vault của bạn và kiểm tra chắc chắn kho GitHub đích đang đặt ở chế độ Riêng tư (Private).
+      </div>
+    </div>
+  </footer>
+
+  <script src="../app.js" defer></script>
+</body>
+</html>

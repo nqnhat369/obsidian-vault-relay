@@ -1,4 +1,6 @@
 (() => {
+  const isVi = (document.documentElement.lang || "").toLowerCase().startsWith("vi");
+
   // 1. Copy BRAT Repository Slug Buttons
   const bratSlug = "nqnhat369/obsidian-vault-relay";
   document.querySelectorAll("[data-copy-brat]").forEach((btn) => {
@@ -7,7 +9,7 @@
       const original = labelEl.textContent;
       try {
         await navigator.clipboard.writeText(bratSlug);
-        labelEl.textContent = "Copied!";
+        labelEl.textContent = isVi ? "Đã sao chép!" : "Copied!";
       } catch {
         labelEl.textContent = bratSlug;
       }
@@ -22,12 +24,19 @@
   const panels = Array.from(document.querySelectorAll('[role="tabpanel"][data-demo-panel]'));
   const statusFoot = document.getElementById("demo-status-text");
 
-  const statusMessages = {
-    sync: "Vault Relay: Synced 2s ago • ↓ 1 pulled · ↑ 2 pushed",
-    token: "First-run onboarding • Stored in isolated device-local storage",
-    qr: "60s locally generated SVG QR • Zero WebView camera permissions",
-    safety: "Guardrails active • Public repos blocked before any upload"
-  };
+  const statusMessages = isVi
+    ? {
+        sync: "Vault Relay: Đã đồng bộ 2 giây trước • ↓ 1 tải về · ↑ 2 đẩy lên",
+        token: "Token giới hạn 1 kho riêng tư • Không ghi vào file Vault",
+        qr: "Mã hóa AES-256-GCM bằng mã PIN (hết hạn sau 15 phút) + xác nhận kho",
+        safety: "5 lớp chốt an toàn • Chặn kho Công khai & bảo vệ plugins/*/data.json"
+      }
+    : {
+        sync: "Vault Relay: Synced 2s ago • ↓ 1 pulled · ↑ 2 pushed",
+        token: "Least-privilege single-repo PAT • Never written inside vault files",
+        qr: "Optional AES-256-GCM PIN encryption (15m expiry) + Confirm & pair gate",
+        safety: "5 built-in guardrails • Blocks Public repos & excludes plugins/*/data.json"
+      };
 
   function activateTab(targetTab, moveFocus = false) {
     const key = targetTab.getAttribute("data-demo-target");

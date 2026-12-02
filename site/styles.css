@@ -203,6 +203,64 @@ summary,
   gap: 10px;
 }
 
+.lang-switch {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px;
+  border-radius: var(--radius-md);
+  background: var(--color-surface-subtle);
+  border: 1px solid var(--color-border);
+}
+
+.lang-option {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 32px;
+  padding: 0 9px;
+  border-radius: 7px;
+  font-size: 0.78rem;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  text-decoration: none;
+  color: var(--color-muted);
+  transition: background-color var(--transition), color var(--transition);
+}
+
+.lang-option:hover {
+  color: var(--color-fg);
+}
+
+.lang-option[aria-current="true"] {
+  background: var(--color-surface);
+  color: var(--color-fg-teal);
+  box-shadow: var(--shadow-sm);
+  cursor: default;
+}
+
+.answer-block {
+  background: var(--color-surface);
+  border: 1px solid var(--color-border-teal);
+  border-left: 4px solid var(--color-primary);
+  border-radius: var(--radius-md);
+  padding: 20px 24px;
+  margin-bottom: 34px;
+  box-shadow: var(--shadow-sm);
+}
+
+.answer-block h2 {
+  font-size: 1.15rem;
+  font-weight: 800;
+  color: var(--color-fg);
+  margin-bottom: 8px;
+}
+
+.answer-block p {
+  font-size: 0.96rem;
+  color: var(--color-muted);
+  line-height: 1.62;
+}
+
 /* ─── Buttons ─── */
 .btn {
   display: inline-flex;
@@ -1095,6 +1153,12 @@ summary,
   }
 }
 
+@media (max-width: 580px) {
+  .nav-github-btn {
+    display: none;
+  }
+}
+
 @media (max-width: 480px) {
   .container {
     padding: 0 16px;
@@ -1112,6 +1176,11 @@ summary,
     padding: 6px 10px;
     font-size: 0.79rem;
     min-height: 34px;
+  }
+  .lang-option {
+    min-height: 28px;
+    padding: 0 7px;
+    font-size: 0.74rem;
   }
   .brat-copy-box {
     flex-direction: column;

@@ -7,9 +7,9 @@ Connect a private GitHub repo with a single-repo fine-grained token, pair your p
 [![Latest Release](https://img.shields.io/github/v/release/nqnhat369/obsidian-vault-relay?label=release&color=0d9488)](https://github.com/nqnhat369/obsidian-vault-relay/releases/latest)
 [![Platforms](https://img.shields.io/badge/platforms-Android%20%7C%20iOS%20%7C%20Desktop-0f172a)](https://github.com/nqnhat369/obsidian-vault-relay#install-in-60-seconds)
 [![License: MIT](https://img.shields.io/badge/license-MIT-14b8a6)](LICENSE)
-[![Zero Backend](https://img.shields.io/badge/architecture-100%25%20local%20to%20GitHub-334155)](#security--privacy-architecture)
+[![Zero Backend](https://img.shields.io/badge/architecture-100%25%20local%20to%20GitHub-334155)](#2-five-built-in-data--secret-guardrails)
 
-[**Install via BRAT (60s)**](#option-1-install-via-brat-recommended-on-mobile--desktop) · [**Download v3.4.0 (.zip)**](https://github.com/nqnhat369/obsidian-vault-relay/releases/latest) · [**Live Website & Comparison Guide**](https://nqnhat369.github.io/obsidian-vault-relay/) · [**Zero-Trust Edition (`zero-trust` branch)**](https://github.com/nqnhat369/obsidian-vault-relay/tree/zero-trust)
+[**Install via BRAT (60s)**](#option-1-install-via-brat-recommended-on-mobile--desktop) · [**Download v3.4.1 (.zip)**](https://github.com/nqnhat369/obsidian-vault-relay/releases/latest) · [**Live Website & Comparison Guide**](https://nqnhat369.github.io/obsidian-vault-relay/) ([**Tiếng Việt**](https://nqnhat369.github.io/obsidian-vault-relay/vi/)) · [**Zero-Trust Edition (`zero-trust` branch)**](https://github.com/nqnhat369/obsidian-vault-relay/tree/zero-trust)
 
 > **100% Local-to-GitHub Architecture:** Vault Relay runs inside Obsidian and talks directly to `api.github.com` over HTTPS. There are zero author-operated servers, zero shared OAuth apps, and zero telemetry.
 
@@ -31,7 +31,7 @@ Vault Relay replaces the `.git` working tree with atomic REST sync directly agai
 
 ## How Vault Relay Compares *(Verified Dec 2026)*
 
-| Capability | **Vault Relay (`v3.4.0`)** | **Obsidian Sync** *(Official)* | **Obsidian Git** | **Remotely Save** |
+| Capability | **Vault Relay (`v3.4.1`)** | **Obsidian Sync** *(Official)* | **Obsidian Git** | **Remotely Save** |
 | :--- | :--- | :--- | :--- | :--- |
 | **Price** | **$0** (MIT + free private GitHub repo) | $4/mo Standard · $8/mo Plus *(billed annually)* | $0 (MIT) | $0 core · Paid PRO add-ons |
 | **Android & iOS Reliability** | **Built for Mobile & Desktop** (REST API, 10-file sleep checkpoints) | Native first-party mobile sync | Marked *"highly unstable"* on mobile in official docs (`isomorphic-git` RAM limits) | Supported via S3, Dropbox, OneDrive, WebDAV |
@@ -49,7 +49,7 @@ Vault Relay replaces the `.git` working tree with atomic REST sync directly agai
 
 ---
 
-## What You Get in v3.4.0
+## What You Get in v3.4.1
 
 ### 1. Least-Privilege Onboarding + Confirmed QR Pairing
 - **Single-Repo Fine-Grained Token (Recommended Default):** Click **Single-repo token ↗** to grant `Contents: Read and write` on **only 1 private repository**, paste the token, and pick your private vault from the paginated dropdown *(Classic `repo`-scope token remains available as a clearly labeled fallback)*.
@@ -89,11 +89,11 @@ For threat models where convenience features are unwanted attack surface, Vault 
    ```
 3. Keep **"Enable after installing the plugin"** checked and tap **Add Plugin**. BRAT creates `<configDir>/plugins/vault-relay/` automatically and keeps updates 1-click simple on Android, iOS, and Desktop.
 
-### Option 2: Manual `.zip` Install (`vault-relay-3.4.0.zip`)
+### Option 2: Manual `.zip` Install (`vault-relay-3.4.1.zip`)
 
-1. Download **`vault-relay-3.4.0.zip`** from the [Latest GitHub Release](https://github.com/nqnhat369/obsidian-vault-relay/releases/latest).
+1. Download **`vault-relay-3.4.1.zip`** from the [Latest GitHub Release](https://github.com/nqnhat369/obsidian-vault-relay/releases/latest).
 2. Open your vault's `.obsidian/plugins/` folder *(or your custom `configDir/plugins/`; enable **"Show hidden files"** in your file manager)*.
-3. Extract **`vault-relay-3.4.0.zip`** so `vault-relay/` sits directly inside `plugins/`:
+3. Extract **`vault-relay-3.4.1.zip`** so `vault-relay/` sits directly inside `plugins/`:
    ```text
    <Your Vault>/
    └── .obsidian/

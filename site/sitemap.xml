@@ -1,11 +1,32 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"
+        xmlns:xhtml="http://www.w3.org/1999/xhtml">
   <url>
     <loc>https://nqnhat369.github.io/obsidian-vault-relay/</loc>
-    <lastmod>2026-11-28</lastmod>
+    <lastmod>2026-12-02</lastmod>
+    <xhtml:link rel="alternate" hreflang="en" href="https://nqnhat369.github.io/obsidian-vault-relay/"/>
+    <xhtml:link rel="alternate" hreflang="vi" href="https://nqnhat369.github.io/obsidian-vault-relay/vi/"/>
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://nqnhat369.github.io/obsidian-vault-relay/"/>
+  </url>
+  <url>
+    <loc>https://nqnhat369.github.io/obsidian-vault-relay/vi/</loc>
+    <lastmod>2026-12-02</lastmod>
+    <xhtml:link rel="alternate" hreflang="en" href="https://nqnhat369.github.io/obsidian-vault-relay/"/>
+    <xhtml:link rel="alternate" hreflang="vi" href="https://nqnhat369.github.io/obsidian-vault-relay/vi/"/>
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://nqnhat369.github.io/obsidian-vault-relay/"/>
   </url>
   <url>
     <loc>https://nqnhat369.github.io/obsidian-vault-relay/compare.html</loc>
-    <lastmod>2026-11-28</lastmod>
+    <lastmod>2026-12-02</lastmod>
+    <xhtml:link rel="alternate" hreflang="en" href="https://nqnhat369.github.io/obsidian-vault-relay/compare.html"/>
+    <xhtml:link rel="alternate" hreflang="vi" href="https://nqnhat369.github.io/obsidian-vault-relay/vi/compare.html"/>
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://nqnhat369.github.io/obsidian-vault-relay/compare.html"/>
+  </url>
+  <url>
+    <loc>https://nqnhat369.github.io/obsidian-vault-relay/vi/compare.html</loc>
+    <lastmod>2026-12-02</lastmod>
+    <xhtml:link rel="alternate" hreflang="en" href="https://nqnhat369.github.io/obsidian-vault-relay/compare.html"/>
+    <xhtml:link rel="alternate" hreflang="vi" href="https://nqnhat369.github.io/obsidian-vault-relay/vi/compare.html"/>
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://nqnhat369.github.io/obsidian-vault-relay/compare.html"/>
   </url>
 </urlset>
