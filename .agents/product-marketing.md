@@ -1,11 +1,11 @@
 # Product Marketing Context
 
-**Document version:** v2
+**Document version:** v3
 **Last updated:** 2026-12-02
 
 ## Product Overview
 **One-liner:** Sync your Obsidian vault across Android, iOS, and Desktop through your own private GitHub repository using a least-privilege single-repo token, with zero `.git` folders and zero middleman servers.
-**What it does:** Vault Relay (`v3.4.1`) is a free, open-source Obsidian plugin (`isDesktopOnly: false`) that syncs Markdown notes, Canvas files, Excalidraw boards, PDFs, and lightweight attachments directly between Obsidian and a private GitHub repository over GitHub's REST API. It replaces mobile-hostile `.git` working trees with Single-repo fine-grained PAT onboarding, optional Web Crypto PBKDF2 + AES-256-GCM PIN-encrypted SVG QR mobile pairing (15-minute expiry + `Confirm & pair` gate), a Public Repository Safety Lock, third-party `plugins/*/data.json` exclusion, and 1-tap cloud restore. For security-hardened setups, a separate `zero-trust` branch (`3.4.0-zero-trust`) removes OAuth, repo-listing endpoints, and inbound URI handlers entirely.
+**What it does:** Vault Relay (`v3.5.0`) is a free, open-source Obsidian plugin (`isDesktopOnly: false`, 0 runtime dependencies) that syncs Markdown notes, Canvas files, Excalidraw boards, PDFs, and lightweight attachments directly between Obsidian and a private GitHub repository over GitHub's REST API, guarded by an outbound URL firewall (`assertPinnedRepoUrl` + `assertAllowedGitHubUrl`). It replaces mobile-hostile `.git` working trees with Single-repo fine-grained PAT onboarding, a 4-tier pull-based conflict engine (auto 3-way Markdown merge, hidden `.vault-relay/conflicts/` backups with 30-day/50-record/25 MB pruning, 4 conflict modes, and a `>= 5`-file mass-conflict gate), optional Web Crypto PBKDF2 + AES-256-GCM PIN encryption for the pairing QR payload only (15-minute client-verified expiry + `Confirm & pair` gate), a Public Repository Safety Lock, and third-party `plugins/*/data.json` exclusion. For security-hardened setups, a separate `zero-trust` branch (`3.4.0-zero-trust`) removes OAuth, repo-listing endpoints, and inbound URI handlers entirely.
 **Product category:** Obsidian Sync Plugin / Private GitHub Vault Sync
 **Product type:** Free & Open-Source Obsidian Community Plugin (Desktop & Mobile)
 **Business model:** $0 forever under the MIT License; users bring their own free private GitHub repository (zero author-operated servers, zero telemetry, zero shared OAuth apps).

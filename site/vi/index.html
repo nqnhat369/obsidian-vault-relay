@@ -17,7 +17,7 @@
   <meta property="og:locale" content="vi_VN">
   <meta property="og:locale:alternate" content="en_US">
   <meta property="og:site_name" content="Vault Relay">
-  <meta property="og:title" content="Vault Relay v3.4.1 — Đồng bộ Obsidian trên Điện thoại & Máy tính qua GitHub riêng tư">
+  <meta property="og:title" content="Vault Relay v3.5.0 — Đồng bộ Obsidian trên Điện thoại & Máy tính qua GitHub riêng tư">
   <meta property="og:description" content="Kết nối token giới hạn 1 kho GitHub riêng tư, ghép đôi iPhone/Android bằng mã QR mã hóa PIN AES-256 có xác nhận và đồng bộ trực tiếp với chi phí 0đ/tháng.">
   <meta property="og:url" content="https://nqnhat369.github.io/obsidian-vault-relay/vi/">
   <meta property="og:image" content="https://nqnhat369.github.io/obsidian-vault-relay/assets/og-banner-vi.png">
@@ -26,7 +26,7 @@
 
   <!-- Twitter Card -->
   <meta name="twitter:card" content="summary_large_image">
-  <meta name="twitter:title" content="Vault Relay v3.4.1 — Đồng bộ Obsidian trên Điện thoại & Máy tính qua GitHub riêng tư">
+  <meta name="twitter:title" content="Vault Relay v3.5.0 — Đồng bộ Obsidian trên Điện thoại & Máy tính qua GitHub riêng tư">
   <meta name="twitter:description" content="Đồng bộ Obsidian không cần thư mục .git: Token 1 kho, QR mã hóa PIN AES-256, chặn lộ plugins/*/data.json và khôi phục 1 chạm (MIT).">
   <meta name="twitter:image" content="https://nqnhat369.github.io/obsidian-vault-relay/assets/og-banner-vi.png">
 
@@ -50,7 +50,7 @@
         "inLanguage": "vi",
         "applicationCategory": "ProductivityApplication",
         "operatingSystem": "Android, iOS, Windows, macOS, Linux",
-        "softwareVersion": "3.4.1",
+        "softwareVersion": "3.5.0",
         "dateModified": "2026-12-02",
         "license": "https://opensource.org/licenses/MIT",
         "url": "https://nqnhat369.github.io/obsidian-vault-relay/vi/",
@@ -82,10 +82,10 @@
           },
           {
             "@type": "Question",
-            "name": "Ghép đôi QR bằng mã PIN AES-256 bảo vệ token như thế nào?",
+            "name": "AES-256-GCM có mã hóa ghi chú trên cloud không, và QR mã hóa PIN hoạt động thế nào?",
             "acceptedAnswer": {
               "@type": "Answer",
-              "text": "Khi đặt mã PIN từ 6 ký tự trở lên (mặc định tự sinh 8 ký tự chữ-số) trong mục Pair mobile (QR), Vault Relay mã hóa gói dữ liệu QR bằng Web Crypto PBKDF2 + AES-256-GCM kèm hạn sử dụng mật mã 15 phút. Liên kết obsidian://vault-relay-pair đến máy điện thoại luôn hiện bảng xác nhận tên kho và nhánh trước khi bạn bấm Confirm & pair."
+              "text": "Không. Tùy chọn mã hóa PIN PBKDF2 + AES-256-GCM chỉ bảo vệ riêng gói dữ liệu QR ghép đôi (kèm hạn 15 phút kiểm tra phía client), không phải mã hóa đầu cuối cho ghi chú trên cloud. Ghi chú vẫn lưu dạng Markdown qua HTTPS trong kho GitHub riêng tư và token GitHub vẫn còn hiệu lực cho tới khi bạn thu hồi hoặc hết hạn."
             }
           },
           {
@@ -93,7 +93,7 @@
             "name": "Nếu sửa cùng một ghi chú trên hai máy khi mất mạng thì sao?",
             "acceptedAnswer": {
               "@type": "Answer",
-              "text": "Vault Relay dùng cơ chế Ưu tiên Thiết bị Đang đồng bộ (Active-Node Priority): các ghi chú chưa đụng tới tự tải về, còn ghi chú vừa sửa trên máy hiện tại đẩy lên gọn gàng mà không tạo file (conflict) rác, kèm nút Restore 1 chạm và liên kết History trên GitHub nếu có bản trên mây mới hơn bị thay thế."
+              "text": "Vault Relay v3.5.0 dùng cơ chế xử lý xung đột 4 bậc: tự động 3-way merge file .md khi hai máy sửa hai vùng khác nhau, sao lưu ẩn vào .vault-relay/conflicts/ (tự dọn 30 ngày / 50 bản ghi / 25 MB) với các lựa chọn Keep local, Use cloud, Keep both, và Cổng an toàn Bậc 4 tạm dừng khi có từ 5 file xung đột cùng lúc."
             }
           }
         ]
@@ -113,7 +113,7 @@
           </svg>
         </span>
         <span>Vault Relay</span>
-        <span class="brand-version">v3.4.1</span>
+        <span class="brand-version">v3.5.0</span>
       </a>
 
       <nav class="nav-links" aria-label="Điều hướng chính">
@@ -163,7 +163,7 @@
           <div class="hero-cta-row">
             <a class="btn btn-primary" href="https://github.com/nqnhat369/obsidian-vault-relay/releases/latest" id="vi-hero-download-zip">
               <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
-              <span>Tải bản v3.4.1 (.zip)</span>
+              <span>Tải bản v3.5.0 (.zip)</span>
             </a>
             <a class="btn btn-secondary" href="https://github.com/nqnhat369/obsidian-vault-relay" id="vi-hero-view-repo">
               <span>Xem mã nguồn trên GitHub</span>
@@ -198,7 +198,7 @@
           <div class="obs-frame">
             <div class="obs-frame-top">
               <div class="obs-dots" aria-hidden="true"><span></span><span></span><span></span></div>
-              <span>Obsidian — Vault Relay v3.4.1</span>
+              <span>Obsidian — Vault Relay v3.5.0</span>
               <span class="m-mono">iOS 15+ &amp; Desktop</span>
             </div>
 
@@ -326,7 +326,7 @@
         <div class="answer-block">
           <h2>Vault Relay là gì?</h2>
           <p>
-            <strong>Vault Relay (v3.4.1)</strong> là plugin cộng đồng miễn phí, mã nguồn mở (MIT) cho Obsidian (<code class="code-tag">isDesktopOnly: false</code>) giúp đồng bộ kho ghi chú Markdown giữa Android, iOS, Windows, macOS và Linux trực tiếp với kho GitHub riêng tư của bạn qua GitHub REST API. Plugin loại bỏ hoàn toàn thư mục <code class="code-tag">.git</code> cục bộ dễ gây treo RAM trên điện thoại, giữ đủ lịch sử commit trên GitHub và không đi qua bất kỳ máy chủ trung gian nào.
+            <strong>Vault Relay (v3.5.0)</strong> là plugin cộng đồng miễn phí, mã nguồn mở (MIT) cho Obsidian (<code class="code-tag">isDesktopOnly: false</code>) giúp đồng bộ kho ghi chú Markdown giữa Android, iOS, Windows, macOS và Linux trực tiếp với kho GitHub riêng tư của bạn qua GitHub REST API. Plugin loại bỏ hoàn toàn thư mục <code class="code-tag">.git</code> cục bộ dễ gây treo RAM trên điện thoại, giữ đủ lịch sử commit trên GitHub và không đi qua bất kỳ máy chủ trung gian nào.
           </p>
         </div>
 
@@ -388,7 +388,7 @@
             <thead>
               <tr>
                 <th scope="col">Tiêu chí</th>
-                <th scope="col" class="highlight-col">Vault Relay (v3.4.1)</th>
+                <th scope="col" class="highlight-col">Vault Relay (v3.5.0)</th>
                 <th scope="col">Obsidian Sync (Chính chủ)</th>
                 <th scope="col">Obsidian Git</th>
                 <th scope="col">Remotely Save</th>
@@ -457,7 +457,7 @@
         <div class="editions-grid">
           <div class="edition-panel">
             <div>
-              <span class="edition-badge">Nhánh main • v3.4.1 (Khuyên dùng)</span>
+              <span class="edition-badge">Nhánh main • v3.5.0 (Khuyên dùng)</span>
               <h3>Phiên bản Tiêu chuẩn (Standard)</h3>
               <p style="color:var(--color-muted); margin-top:6px;">
                 Nhanh gọn, ít đặc quyền thừa cho nhu cầu ghi chú trên Laptop, Android và iOS.
@@ -526,7 +526,7 @@
           <div class="section-kicker">Bắt đầu đồng bộ chưa đầy 1 phút</div>
           <h2>Cách cài đặt Vault Relay trên Máy tính, Android và iOS</h2>
           <p>
-            Cài qua <strong>BRAT</strong> giúp điện thoại tự tạo thư mục <code class="code-tag">&lt;configDir&gt;/plugins/vault-relay/</code> mà không cần mở trình quản lý file. Thích cài thủ công? Tải trực tiếp <a href="https://github.com/nqnhat369/obsidian-vault-relay/releases/latest">vault-relay-3.4.1.zip</a>.
+            Cài qua <strong>BRAT</strong> giúp điện thoại tự tạo thư mục <code class="code-tag">&lt;configDir&gt;/plugins/vault-relay/</code> mà không cần mở trình quản lý file. Thích cài thủ công? Tải trực tiếp <a href="https://github.com/nqnhat369/obsidian-vault-relay/releases/latest">vault-relay-3.5.0.zip</a>.
           </p>
         </div>
 
@@ -584,16 +584,16 @@
           </details>
 
           <details class="faq-item">
-            <summary>Ghép đôi QR bằng mã PIN AES-256 bảo vệ token như thế nào?</summary>
+            <summary>AES-256-GCM có mã hóa ghi chú trên cloud không, và QR mã hóa PIN hoạt động thế nào?</summary>
             <p>
-              Khi bạn đặt mã PIN tùy chọn từ 6 ký tự trở lên (mặc định tự sinh 8 ký tự chữ-số) trong mục <strong>Pair mobile (QR)</strong>, plugin mã hóa gói dữ liệu QR bằng <code class="code-tag">Web Crypto PBKDF2 + AES-256-GCM</code> và gắn hạn sử dụng mật mã 15 phút. Liên kết <code class="code-tag">obsidian://vault-relay-pair</code> khi mở trên điện thoại luôn hiện bảng xác nhận tên kho và nhánh trước khi bạn bấm <strong>Confirm &amp; pair</strong>. Nếu không đặt PIN, bộ đếm 60 giây chỉ ẩn mã QR khỏi màn hình chống nhìn trộm chứ không hủy hiệu lực token trên GitHub.
+              Không — tùy chọn mã hóa PIN <code class="code-tag">PBKDF2 + AES-256-GCM</code> chỉ bảo vệ <strong>riêng gói dữ liệu QR ghép đôi</strong> (với hạn 15 phút kiểm tra phía client), không phải mã hóa đầu cuối cho ghi chú trên cloud. Ghi chú vẫn được lưu dạng Markdown chuẩn qua HTTPS trong kho GitHub riêng tư của bạn. Liên kết <code class="code-tag">obsidian://vault-relay-pair</code> luôn hiện bảng <strong>Confirm &amp; pair</strong> hiển thị rõ tên kho và nhánh trước khi áp dụng. Cả hạn 15 phút lẫn bộ đếm ẩn màn hình 60 giây đều không thu hồi token trên GitHub — token vẫn có hiệu lực cho tới khi bạn thu hồi hoặc hết hạn.
             </p>
           </details>
 
           <details class="faq-item">
             <summary>Chuyện gì xảy ra nếu tôi sửa cùng một ghi chú trên cả hai máy khi mất mạng?</summary>
             <p>
-              Vault Relay áp dụng cơ chế Ưu tiên Thiết bị Đang đồng bộ (Active-Node Priority) thay vì chèn ký tự xung đột Git vào bài viết: các file chưa đụng tới tự tải về (<code class="code-tag">↓</code>), còn file vừa sửa trên thiết bị hiện tại đẩy lên gọn gàng (<code class="code-tag">↑</code>) mà không tạo file <code class="code-tag">(conflict-...)</code> rác. Ngay khi có bản trên mây mới hơn bị ghi đè, cửa sổ hiện nút <strong>Restore</strong> 1 chạm và liên kết xem lịch sử <strong>History</strong> trên GitHub.
+              Vault Relay v3.5.0 dùng cơ chế xử lý xung đột 4 bậc: nếu hai máy sửa hai đoạn khác nhau trên cùng file <code class="code-tag">.md</code>, thuật toán 3-Way Merge (Myers diff + kiểm tra YAML frontmatter) tự gộp êm và lưu cả 2 bản gốc vào <code class="code-tag">.vault-relay/conflicts/</code> kèm mục hoàn tác 1 chạm. Nếu sửa đè cùng dòng, file nhị phân, <code class="code-tag">.canvas</code>, <code class="code-tag">.excalidraw.md</code> hoặc xóa-vs-sửa, bản sao lưu ẩn được giữ (tự dọn sau 30 ngày / 50 bản ghi / 25 MB) để bạn chọn <strong>Keep local</strong>, <strong>Use cloud</strong> hoặc <strong>Keep both</strong>. Khi có từ 5 file xung đột trở lên cùng lúc, Cổng an toàn Bậc 4 tự tạm dừng hỏi ý kiến trước khi ghi đè. <a href="setup.html#tinh-huong-xung-dot">Xem đủ 7 tình huống →</a>
             </p>
           </details>
 
@@ -612,7 +612,7 @@
     <div class="container">
       <div class="footer-top">
         <div>
-          <strong style="color:#FFFFFF; font-size:1.05rem;">Vault Relay v3.4.1</strong>
+          <strong style="color:#FFFFFF; font-size:1.05rem;">Vault Relay v3.5.0</strong>
           <p style="margin-top:6px; color:#94A3B8; max-width:48ch;">
             Đồng bộ Obsidian sang kho GitHub riêng tư không cần thư mục .git cho Android, iOS và Máy tính. Miễn phí và mã nguồn mở theo giấy phép MIT.
           </p>

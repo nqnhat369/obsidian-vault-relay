@@ -24,6 +24,7 @@ import {
   type RepoAccessReport,
   type UserRepoSummary,
   VaultRelayError,
+  assertAllowedGitHubUrl,
   fetchGitHubUser,
   listGitHubRepos,
   parseAppSlugInput,
@@ -39,17 +40,22 @@ import {
 } from "./qr-svg.ts";
 import { VaultRelaySettingTab } from "./settings.ts";
 import {
+  type HiddenFileStat,
   type LocalFileStat,
   type VaultStoragePort,
   countPendingLocalChanges,
+  resolveConflictRecord,
   runThreeStepSync,
   undoOverwriteFromGitHub
 } from "./sync-engine.ts";
 import { SyncPulseModal, type SyncPulseModalHost } from "./sync-modal.ts";
 import {
+  type ConflictAction,
+  type ConflictRecord,
   DEFAULT_VAULT_RELAY_DATA,
   type DeviceLocalConfig,
   type FirstSyncStrategy,
+  type MassConflictStrategy,
   type OverwriteRecord,
   type SyncSnapshot,
   type VaultRelayData,
@@ -67,6 +73,7 @@ function toExactArrayBuffer(bytes: Uint8Array): ArrayBuffer {
 }
 
 async function obsidianHttpTransport(req: HttpRequestOptions): Promise<HttpResponseResult> {
+  assertAllowedGitHubUrl(req.url);
   const res = await requestUrl({
     url: req.url,
     method: req.method,
@@ -380,6 +387,7 @@ export default class VaultRelayPlugin
     this.dataState.localHashCache = {};
     this.dataState.uploadedBlobCache = {};
     this.dataState.recentOverwrites = [];
+    this.dataState.conflictQueue = [];
     await this.persistVaultData();
     await this.refreshPendingCountQuietly();
     new Notice("Sync index rebuilt.");
@@ -513,6 +521,7 @@ export default class VaultRelayPlugin
       this.dataState.lastSyncedSha = {};
       this.dataState.uploadedBlobCache = {};
       this.dataState.recentOverwrites = [];
+      this.dataState.conflictQueue = [];
       this.dataState.lastKnownPrivate = null;
     }
     this.dataState.repo = nextRepo;
@@ -573,6 +582,7 @@ export default class VaultRelayPlugin
       this.dataState.lastSyncedSha = {};
       this.dataState.uploadedBlobCache = {};
       this.dataState.recentOverwrites = [];
+      this.dataState.conflictQueue = [];
       this.dataState.lastKnownPrivate = null;
     }
     this.dataState.repo = normalized.repo;
@@ -632,6 +642,10 @@ export default class VaultRelayPlugin
     return this.dataState.recentOverwrites;
   }
 
+  getConflictQueue(): ConflictRecord[] {
+    return this.dataState.conflictQueue;
+  }
+
   hasToken(): boolean {
     return this.deviceConfig.pat.trim().length > 0;
   }
@@ -665,8 +679,129 @@ export default class VaultRelayPlugin
     new SyncPulseModal(this.app, this, autoStart).open();
   }
 
-  async triggerSyncFromModal(firstSyncStrategy?: FirstSyncStrategy): Promise<void> {
-    await this.executeSync({ silentBackground: false, firstSyncStrategy });
+  async triggerSyncFromModal(
+    firstSyncStrategy?: FirstSyncStrategy,
+    massConflictStrategy?: MassConflictStrategy
+  ): Promise<void> {
+    await this.executeSync({ silentBackground: false, firstSyncStrategy, massConflictStrategy });
+  }
+
+  async handleResolveConflict(conflictId: string, action: ConflictAction): Promise<void> {
+    if (action === "dismiss") {
+      this.dataState.conflictQueue = this.dataState.conflictQueue.filter((c) => c.id !== conflictId);
+      this.snapshot.conflicts = this.snapshot.conflicts.filter((c) => c.id !== conflictId);
+      await this.persistVaultData();
+      this.refreshStatusPill();
+      this.notifyModalListeners();
+      return;
+    }
+
+    if (this.syncBusy || this.snapshot.running) {
+      new Notice("Vault Relay: Wait for the current sync to finish before resolving conflicts.");
+      return;
+    }
+
+    this.syncBusy = true;
+    this.snapshot = { ...this.snapshot, running: true, statusLine: "Resolving conflict..." };
+    this.refreshStatusPill();
+    this.notifyModalListeners();
+
+    try {
+      const result = await resolveConflictRecord({
+        conflictId,
+        action,
+        data: this.dataState,
+        device: this.deviceConfig,
+        vault: this.createVaultPort(),
+        client: this.buildGitHubClient(),
+        saveData: () => this.persistVaultData()
+      });
+      if (result) {
+        this.snapshot.conflicts = this.snapshot.conflicts.filter((c) => c.id !== conflictId);
+        if (result.createdPath) {
+          new Notice(`Saved both copies: '${result.createdPath}'.`);
+        } else {
+          new Notice(`Resolved '${result.record.path}'.`);
+        }
+      }
+    } catch (err) {
+      new Notice(`Conflict action failed: ${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      this.syncBusy = false;
+      this.snapshot = {
+        ...this.snapshot,
+        running: false,
+        statusLine: this.dataState.lastSyncSummary
+      };
+      await this.refreshPendingCountQuietly();
+      this.refreshStatusPill();
+      this.notifyModalListeners();
+      if (this.userEditedDuringSync) {
+        this.userEditedDuringSync = false;
+        this.schedulePostEditTimers();
+      }
+    }
+  }
+
+  async handleBulkResolveConflicts(action: ConflictAction): Promise<void> {
+    const ids = this.dataState.conflictQueue
+      .filter((c) => c.status !== "auto-merged")
+      .map((c) => c.id);
+    if (ids.length === 0) return;
+
+    if (this.syncBusy || this.snapshot.running) {
+      new Notice("Vault Relay: Wait for the current sync to finish before resolving conflicts.");
+      return;
+    }
+
+    this.syncBusy = true;
+    this.snapshot = {
+      ...this.snapshot,
+      running: true,
+      statusLine: `Resolving ${ids.length} conflicts...`
+    };
+    this.refreshStatusPill();
+    this.notifyModalListeners();
+
+    let doneCount = 0;
+    try {
+      const vaultPort = this.createVaultPort();
+      const client = this.buildGitHubClient();
+      for (const id of ids) {
+        const res = await resolveConflictRecord({
+          conflictId: id,
+          action,
+          data: this.dataState,
+          device: this.deviceConfig,
+          vault: vaultPort,
+          client,
+          saveData: () => this.persistVaultData()
+        });
+        if (res) {
+          doneCount++;
+          this.snapshot.conflicts = this.snapshot.conflicts.filter((c) => c.id !== id);
+        }
+      }
+      if (doneCount > 0) {
+        new Notice(`Resolved ${doneCount} conflict${doneCount > 1 ? "s" : ""}.`);
+      }
+    } catch (err) {
+      new Notice(`Bulk conflict action stopped: ${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      this.syncBusy = false;
+      this.snapshot = {
+        ...this.snapshot,
+        running: false,
+        statusLine: this.dataState.lastSyncSummary
+      };
+      await this.refreshPendingCountQuietly();
+      this.refreshStatusPill();
+      this.notifyModalListeners();
+      if (this.userEditedDuringSync) {
+        this.userEditedDuringSync = false;
+        this.schedulePostEditTimers();
+      }
+    }
   }
 
   async handleUndoOverwrite(overwriteId: string): Promise<void> {
@@ -780,6 +915,7 @@ export default class VaultRelayPlugin
   async executeSync(opts: {
     silentBackground: boolean;
     firstSyncStrategy?: FirstSyncStrategy;
+    massConflictStrategy?: MassConflictStrategy;
   }): Promise<void> {
     if (this.syncBusy || this.snapshot.running) return;
     if (!this.isConfigured()) {
@@ -815,6 +951,7 @@ export default class VaultRelayPlugin
         configDir: this.app.vault.configDir,
         saveData: () => this.persistVaultData(),
         firstSyncStrategy: opts.firstSyncStrategy,
+        massConflictStrategy: opts.massConflictStrategy,
         onProgress: (nextSnap) => {
           this.snapshot = nextSnap;
           this.refreshStatusPill();
@@ -826,7 +963,12 @@ export default class VaultRelayPlugin
       await this.refreshPendingCountQuietly();
 
       if (opts.silentBackground) {
-        if (finalSnap.overwrites.length > 0) {
+        const actionableCount = finalSnap.conflicts.filter((c) => c.status !== "auto-merged").length;
+        if (actionableCount > 0) {
+          new Notice(
+            `Vault Relay: ${actionableCount} conflict${actionableCount > 1 ? "s" : ""} backed up — open Vault Relay to choose if needed.`
+          );
+        } else if (finalSnap.overwrites.length > 0) {
           new Notice(
             `Vault Relay: Replaced ${finalSnap.overwrites.length} cloud note(s) — open Vault Relay to restore if needed.`
           );
@@ -837,10 +979,17 @@ export default class VaultRelayPlugin
     } catch (err) {
       const isOffline = err instanceof VaultRelayError && err.kind === "offline";
       const isFirstGate = err instanceof VaultRelayError && err.kind === "first-sync-gate";
+      const isMassGate = err instanceof VaultRelayError && err.kind === "mass-conflict-gate";
       if (isFirstGate) {
         if (opts.silentBackground) {
           new Notice(
             "Vault Relay: Open Vault Relay once to choose cloud vs this device for your first sync."
+          );
+        }
+      } else if (isMassGate) {
+        if (opts.silentBackground) {
+          new Notice(
+            "Vault Relay: Multiple notes changed on another device — open Vault Relay to choose how to resolve."
           );
         }
       } else if (!opts.silentBackground && !this.modalListeners.size) {
@@ -874,7 +1023,10 @@ export default class VaultRelayPlugin
   }
 
   refreshStatusPill(): void {
-    const owCount = this.dataState.recentOverwrites.length;
+    const actionableConflicts = this.dataState.conflictQueue.filter((c) => c.status !== "auto-merged");
+    const conflictPaths = new Set(actionableConflicts.map((c) => c.path));
+    const legacyOwCount = this.dataState.recentOverwrites.filter((o) => !conflictPaths.has(o.path)).length;
+    const totalConflictBadge = actionableConflicts.length + legacyOwCount;
     const pubBlocked = this.isPublicRepoBlocked();
 
     if (this.ribbonIconEl) {
@@ -884,9 +1036,11 @@ export default class VaultRelayPlugin
           ? "Vault Relay: Public repo blocked"
           : this.snapshot.running
             ? "Vault Relay: Syncing..."
-            : this.pendingLocalChanges > 0
-              ? `Vault Relay: ${this.pendingLocalChanges} unsaved`
-              : "Vault Relay: All notes synced";
+            : totalConflictBadge > 0
+              ? `Vault Relay: ${totalConflictBadge} conflict${totalConflictBadge > 1 ? "s" : ""}`
+              : this.pendingLocalChanges > 0
+                ? `Vault Relay: ${this.pendingLocalChanges} unsaved`
+                : "Vault Relay: All notes synced";
       this.ribbonIconEl.setAttribute("aria-label", tip);
     }
 
@@ -911,15 +1065,17 @@ export default class VaultRelayPlugin
       return;
     }
 
-    if (this.pendingLocalChanges > 0) {
+    if (totalConflictBadge > 0) {
       this.statusDotEl.addClass("is-dirty");
-      this.statusTextEl.setText(`Vault Relay • ↑${this.pendingLocalChanges}`);
+      this.statusTextEl.setText(
+        `Vault Relay • ⚠ ${totalConflictBadge} conflict${totalConflictBadge > 1 ? "s" : ""}`
+      );
       return;
     }
 
-    if (owCount > 0) {
+    if (this.pendingLocalChanges > 0) {
       this.statusDotEl.addClass("is-dirty");
-      this.statusTextEl.setText(`Vault Relay • ↺${owCount}`);
+      this.statusTextEl.setText(`Vault Relay • ↑${this.pendingLocalChanges}`);
       return;
     }
 
@@ -937,6 +1093,19 @@ export default class VaultRelayPlugin
       if (!norm) return false;
       const lower = norm.toLowerCase();
       return lower === cfgDirLower || lower.startsWith(`${cfgDirLower}/`);
+    };
+
+    const ensureHiddenParentFolders = async (filePath: string): Promise<void> => {
+      const norm = normalizePath(filePath);
+      const parts = norm.split("/");
+      if (parts.length <= 1) return;
+      let current = "";
+      for (let i = 0; i < parts.length - 1; i++) {
+        current = current ? `${current}/${parts[i]}` : parts[i];
+        if (!(await adapter.exists(current))) {
+          await adapter.mkdir(current);
+        }
+      }
     };
 
     const ensureParentFolders = async (filePath: string): Promise<void> => {
@@ -1071,6 +1240,39 @@ export default class VaultRelayPlugin
             await adapter.remove(norm);
           }
         });
+      },
+
+      readHidden: async (path: string): Promise<Uint8Array | null> => {
+        const norm = normalizePath(path);
+        if (!(await adapter.exists(norm))) return null;
+        return new Uint8Array(await adapter.readBinary(norm));
+      },
+
+      writeHidden: async (path: string, bytes: Uint8Array): Promise<void> => {
+        const norm = normalizePath(path);
+        await ensureHiddenParentFolders(norm);
+        await adapter.writeBinary(norm, toExactArrayBuffer(bytes));
+      },
+
+      deleteHidden: async (path: string): Promise<void> => {
+        const norm = normalizePath(path);
+        if (await adapter.exists(norm)) {
+          await adapter.remove(norm);
+        }
+      },
+
+      listHidden: async (dir: string): Promise<HiddenFileStat[]> => {
+        const normDir = normalizePath(dir);
+        if (!(await adapter.exists(normDir))) return [];
+        const listed = await adapter.list(normDir);
+        const out: HiddenFileStat[] = [];
+        for (const filePath of listed.files) {
+          const st = await adapter.stat(filePath);
+          if (st && st.type === "file") {
+            out.push({ path: filePath, mtime: st.mtime, size: st.size });
+          }
+        }
+        return out;
       }
     };
   }

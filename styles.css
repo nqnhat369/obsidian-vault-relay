@@ -490,6 +490,10 @@ select.vr-pair-input option {
   color: var(--vr-muted);
 }
 
+.vr-file-badge.is-merge {
+  color: var(--vr-accent-text);
+}
+
 .vr-file-path {
   overflow: hidden;
   text-overflow: ellipsis;
@@ -505,7 +509,7 @@ select.vr-pair-input option {
   flex-shrink: 0;
 }
 
-/* Restore Strip */
+/* Restore & Conflict Strip */
 .vr-overwrite-list {
   display: flex;
   flex-direction: column;
@@ -518,6 +522,13 @@ select.vr-pair-input option {
   color: var(--vr-warn);
 }
 
+.vr-bulk-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
 .vr-overwrite-row {
   display: flex;
   align-items: center;
@@ -527,6 +538,15 @@ select.vr-pair-input option {
   border-radius: var(--vr-r-md);
   background: var(--vr-warn-soft);
   border: 1px solid var(--vr-warn-border);
+  flex-wrap: wrap;
+}
+
+.vr-conflict-head {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1;
 }
 
 .vr-overwrite-name {
@@ -537,7 +557,11 @@ select.vr-pair-input option {
   text-overflow: ellipsis;
   white-space: nowrap;
   min-width: 0;
-  flex: 1;
+}
+
+.vr-conflict-meta {
+  font-size: 0.71rem;
+  color: var(--vr-muted);
 }
 
 .vr-overwrite-btns {
@@ -545,6 +569,17 @@ select.vr-pair-input option {
   align-items: center;
   gap: 6px;
   flex-shrink: 0;
+  flex-wrap: wrap;
+}
+
+.vr-merge-undo {
+  margin: 2px 0;
+}
+
+.vr-merge-undo .vr-overwrite-row {
+  background: var(--vr-surface);
+  border-color: var(--vr-border);
+  margin-top: 6px;
 }
 
 @media (max-width: 440px) {
@@ -554,7 +589,7 @@ select.vr-pair-input option {
   }
   .vr-overwrite-btns {
     display: grid;
-    grid-template-columns: 1fr 1fr auto;
+    grid-template-columns: 1fr 1fr;
   }
 }
 

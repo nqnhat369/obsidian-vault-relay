@@ -159,7 +159,7 @@ export function isProtectedPath(
     return true;
   }
 
-  if (segments[0] === ".git" || segments[0] === ".trash") {
+  if (segments[0] === ".git" || segments[0] === ".trash" || segments[0] === ".vault-relay") {
     return true;
   }
 

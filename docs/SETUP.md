@@ -78,14 +78,30 @@ Because Vault Relay ships with **zero hardcoded author Client IDs** (`DEFAULT_GI
   1. Download `vault-relay-<version>.zip` from [GitHub Releases](https://github.com/nqnhat369/obsidian-vault-relay/releases/latest).
   2. Enable **"Show hidden files"** in your file manager and open `<Your Vault>/.obsidian/plugins/` *(or `<configDir>/plugins/` if you use a custom Obsidian config folder; create lowercase `plugins` if missing)*.
   3. Extract the zip so `vault-relay/` sits directly inside `plugins/` (`plugins/vault-relay/main.js`, `manifest.json`, `styles.css`).
-     - **Mobile unzipper note:** Some Android/iOS file managers create a double-nested folder (`vault-relay-3.4.1/vault-relay/`). Move the inner `vault-relay` folder directly into `plugins/`.
+     - **Mobile unzipper note:** Some Android/iOS file managers create a double-nested folder (`vault-relay-3.5.0/vault-relay/`). Move the inner `vault-relay` folder directly into `plugins/`.
   4. Restart Obsidian → **Settings → Community plugins** → enable **Vault Relay**.
 
 ### Pairing via Encrypted QR Code
 1. On your configured laptop, open **Settings → Vault Relay → Pair mobile (QR)**.
-2. *(Recommended)* Vault Relay auto-generates a strong **8-character random PIN** (minimum 6 characters). Click **Encrypt QR** to protect the pairing QR with **AES-256-GCM** and a **15-minute cryptographic expiry**.
+2. *(Recommended)* Vault Relay auto-generates an **8-character random PIN** (minimum 6 characters). Click **Encrypt QR** to encrypt the **pairing QR payload only** with **Web Crypto PBKDF2 + AES-256-GCM** and a **15-minute client-verified expiry**. *(Note: this protects the QR transfer payload, not cloud notes—notes stay standard Markdown over HTTPS in your private GitHub repo, and the underlying GitHub token remains active until revoked or expired on GitHub.)*
 3. Scan the QR code with your phone camera (opens Obsidian) or copy-paste the pairing code into **Pair from laptop (QR)**.
 4. Enter the PIN (if encrypted), carefully verify the target **`owner/repo`** and **`branch`** in the confirmation dialog, and tap **Confirm & pair**.
+
+---
+
+## Edge Cases Reference (Conflict Resolution in v3.5.0)
+
+Vault Relay uses a 4-tier pull-based conflict engine with hidden backups in `.vault-relay/conflicts/` (auto-pruned at **30 days**, **50 records**, and **25 MB**, and never synced to GitHub). You can change the default policy under **Settings → Vault Relay → Conflict resolution**.
+
+| # | Scenario | Default Behavior (`Smart merge & backup`) | Recovery / Other Modes |
+| :-: | :--- | :--- | :--- |
+| **1** | **Two devices edit different sections of the same `.md` note** | **Auto 3-way merge** (Myers diff + sync anchors). Both original copies are saved in `.vault-relay/conflicts/` before writing; no nagging status warning. | Expand the collapsible **Auto-merged (undo available)** section in the sync modal for 1-tap **Use local** or **Use cloud**. |
+| **2** | **Overlapping edits on the same lines, or invalid post-merge YAML frontmatter** | Falls back cleanly: active device wins, both copies backed up to `.vault-relay/conflicts/`, and a calm status pill (`⚠ N conflicts`) appears. | Open the sync modal to pick **Keep local**, **Use cloud**, or **Keep both** (extracts a visible `Name (cloud YYYY-MM-DD HHmm).ext` copy). In **Ask** mode, only that file pauses while all other notes sync. |
+| **3** | **Binary, `.canvas`, `.json`, or `.excalidraw.md` edited on two devices** | Never text-merged (prevents JSON/drawing corruption). Backed up to `.vault-relay/conflicts/` and queued for choice. | Pick **Keep local**, **Use cloud**, or **Keep both** from the unified conflict list (with **Bulk actions** when `> 1` conflict). |
+| **4** | **Windows `CRLF` vs macOS/Linux/mobile `LF` line-ending mismatch** | Normalized before diffing. If text is identical after normalization, Vault Relay updates the baseline with **zero redundant upload**. | Preserves the local device's dominant line ending during 3-way merges. |
+| **5** | **Delete-vs-modify** *(deleted on this device, edited on another)* | Downloads and backs up the edited cloud copy to `.vault-relay/conflicts/` before deleting on cloud, then queues a conflict record. | Tap **Use cloud** to restore the edited note immediately. In **Ask** mode, the cloud deletion is paused until you decide. |
+| **6** | **Base version `B` missing on GitHub** *(HTTP 404 / rewritten Git history)* | Skips 3-way merge cleanly (`missing-base` reason), backs up both sides to `.vault-relay/conflicts/`, and never crashes sync. | Choose **Keep local**, **Use cloud**, or **Keep both** in the sync modal. |
+| **7** | **Mass conflict (`>= 5` notes edited on both devices at once)** | **Tier 4 Safety Pause** stops before overwriting anything and lists affected files. | Pick **Smart merge & backup**, **Use cloud for all**, or **Push this device for all** (all replaced copies are still backed up). |
 
 ---
 
@@ -94,6 +110,6 @@ Because Vault Relay ships with **zero hardcoded author Client IDs** (`DEFAULT_GI
 | Symptom | Cause & Fix |
 | :--- | :--- |
 | **`Write access denied (Read-only token)` (HTTP 403)** | Your Fine-Grained PAT is missing write permission. On GitHub, edit the token → **Repository permissions → Contents** → set to **Read and write**. |
-| **Plugin doesn't appear in Community plugins (Mobile)** | Check for double-nested extraction (`plugins/vault-relay-3.4.1/vault-relay/`). Move the inner `vault-relay/` folder directly into `<configDir>/plugins/` and restart Obsidian. |
+| **Plugin doesn't appear in Community plugins (Mobile)** | Check for double-nested extraction (`plugins/vault-relay-3.5.0/vault-relay/`). Move the inner `vault-relay/` folder directly into `<configDir>/plugins/` and restart Obsidian. |
 | **Typing 8-char Device Flow code deletes a digit on GitHub** | Caused by active keyboard IME (e.g. Vietnamese Telex `e+e → ê`). Click **Copy & open GitHub ↗** and **Paste** into the first box, or switch keyboard to English (`EN`). |
 | **Want zero OAuth, zero QR, and RAM-only tokens?** | Switch to the hardened [**Zero-Trust Edition (`zero-trust` branch)**](https://github.com/nqnhat369/obsidian-vault-relay/tree/zero-trust) with outbound URL firewalling and Session-RAM-only token storage. |

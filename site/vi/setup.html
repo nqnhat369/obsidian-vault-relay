@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Hướng dẫn cài Vault Relay: Token 1 kho, OAuth &amp; QR PIN</title>
-  <meta name="description" content="Hướng dẫn cài đặt Vault Relay v3.4.1 từng bước: tạo GitHub Token 1 kho, OAuth Client ID cá nhân, ghép đôi QR PIN AES-256 & cách sửa lỗi Telex/HTTP 403.">
+  <meta name="description" content="Hướng dẫn cài đặt Vault Relay v3.5.0 từng bước: tạo GitHub Token 1 kho, OAuth Client ID cá nhân, ghép đôi QR PIN AES-256 & cách sửa lỗi Telex/HTTP 403.">
   <meta http-equiv="content-language" content="vi">
   <link rel="canonical" href="https://nqnhat369.github.io/obsidian-vault-relay/vi/setup.html">
   <link rel="alternate" hreflang="en" href="https://nqnhat369.github.io/obsidian-vault-relay/setup.html">
@@ -15,14 +15,14 @@
   <meta property="og:type" content="article">
   <meta property="og:locale" content="vi_VN">
   <meta property="og:locale:alternate" content="en_US">
-  <meta property="og:title" content="Hướng dẫn cài đặt Vault Relay v3.4.1: Token 1 kho, OAuth Client ID & QR mã hóa PIN">
+  <meta property="og:title" content="Hướng dẫn cài đặt Vault Relay v3.5.0: Token 1 kho, OAuth Client ID & QR mã hóa PIN">
   <meta property="og:description" content="Cách tạo Fine-Grained Token cho 1 kho riêng tư, tạo OAuth App cá nhân, ghép đôi điện thoại bằng QR mã hóa AES-256 và khắc phục lỗi gõ mã Telex.">
   <meta property="og:url" content="https://nqnhat369.github.io/obsidian-vault-relay/vi/setup.html">
   <meta property="og:image" content="https://nqnhat369.github.io/obsidian-vault-relay/assets/og-banner-vi.png">
 
   <meta name="twitter:card" content="summary_large_image">
-  <meta name="twitter:title" content="Hướng dẫn cài đặt Vault Relay v3.4.1: Token 1 kho, OAuth Client ID & QR mã hóa PIN">
-  <meta name="twitter:description" content="Hướng dẫn cài đặt chi tiết và bảng xử lý lỗi nhanh cho Vault Relay v3.4.1 trên Máy tính, Android và iOS.">
+  <meta name="twitter:title" content="Hướng dẫn cài đặt Vault Relay v3.5.0: Token 1 kho, OAuth Client ID & QR mã hóa PIN">
+  <meta name="twitter:description" content="Hướng dẫn cài đặt chi tiết và bảng xử lý lỗi nhanh cho Vault Relay v3.5.0 trên Máy tính, Android và iOS.">
   <meta name="twitter:image" content="https://nqnhat369.github.io/obsidian-vault-relay/assets/og-banner-vi.png">
 
   <link rel="stylesheet" href="../styles.css">
@@ -50,7 +50,7 @@
       },
       {
         "@type": "Article",
-        "headline": "Hướng dẫn cài đặt Vault Relay v3.4.1: Token 1 kho, OAuth Client ID, QR mã hóa PIN & Xử lý lỗi",
+        "headline": "Hướng dẫn cài đặt Vault Relay v3.5.0: Token 1 kho, OAuth Client ID, QR mã hóa PIN & Xử lý lỗi",
         "inLanguage": "vi",
         "datePublished": "2026-12-02",
         "dateModified": "2026-12-02",
@@ -76,7 +76,7 @@
           </svg>
         </span>
         <span>Vault Relay</span>
-        <span class="brand-version">v3.4.1</span>
+        <span class="brand-version">v3.5.0</span>
       </a>
 
       <nav class="nav-links" aria-label="Điều hướng chính">
@@ -225,7 +225,7 @@
           <div class="section-kicker">Bước 2 — Ghép đôi Android, iOS &amp; Máy tính thứ 2</div>
           <h2>Ghép đôi thiết bị bằng mã QR mã hóa PIN AES-256</h2>
           <p>
-            Cài Vault Relay trên điện thoại qua BRAT (<code class="code-tag">nqnhat369/obsidian-vault-relay</code>) hoặc giải nén <code class="code-tag">vault-relay-3.4.1.zip</code> thẳng vào <code class="code-tag">&lt;configDir&gt;/plugins/vault-relay/</code>.
+            Cài Vault Relay trên điện thoại qua BRAT (<code class="code-tag">nqnhat369/obsidian-vault-relay</code>) hoặc giải nén <code class="code-tag">vault-relay-3.5.0.zip</code> thẳng vào <code class="code-tag">&lt;configDir&gt;/plugins/vault-relay/</code>.
           </p>
         </div>
 
@@ -242,7 +242,7 @@
             <span class="step-num">2</span>
             <h3>Bấm Encrypt QR</h3>
             <p>
-              Bấm <strong>Encrypt QR</strong> để mã hóa gói QR bằng <code class="code-tag">PBKDF2 + AES-256-GCM</code> kèm <strong>hạn sử dụng mật mã 15 phút</strong>, sau đó đưa camera điện thoại lên quét.
+              Bấm <strong>Encrypt QR</strong> để mã hóa <strong>riêng gói dữ liệu QR ghép đôi</strong> bằng <code class="code-tag">PBKDF2 + AES-256-GCM</code> kèm <strong>hạn sử dụng 15 phút kiểm tra phía client</strong>, sau đó đưa camera điện thoại lên quét. <em>(Ghi chú trên cloud vẫn là Markdown qua HTTPS trong kho GitHub riêng tư, còn token GitHub vẫn có hiệu lực cho tới khi bạn thu hồi hoặc hết hạn.)</em>
             </p>
           </div>
 
@@ -257,7 +257,76 @@
       </div>
     </section>
 
-    <section class="section section-alt" id="xu-ly-loi">
+    <section class="section section-alt" id="tinh-huong-xung-dot">
+      <div class="container">
+        <div class="section-head">
+          <div class="section-kicker">Xử lý xung đột (v3.5.0)</div>
+          <h2>Bảng tham chiếu 7 tình huống xung đột thực tế</h2>
+          <p>
+            Vault Relay sử dụng cơ chế giải quyết xung đột 4 bậc với bản sao lưu ẩn trong <code class="code-tag">.vault-relay/conflicts/</code> (tự dọn sau <strong>30 ngày</strong>, tối đa <strong>50 bản ghi</strong> hoặc <strong>25 MB</strong>, và không bao giờ đẩy lên GitHub). Bạn có thể đổi chế độ tại <code class="code-tag">Settings → Vault Relay → Conflict resolution</code>.
+          </p>
+        </div>
+
+        <div class="table-wrap">
+          <table class="comp-table">
+            <thead>
+              <tr>
+                <th scope="col">#</th>
+                <th scope="col">Tình huống</th>
+                <th scope="col" class="highlight-col">Hành vi mặc định (Smart merge &amp; backup)</th>
+                <th scope="col">Khôi phục &amp; Chế độ khác</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><strong>1</strong></td>
+                <td><strong>Hai máy sửa ở 2 vùng khác nhau trên cùng 1 file <code class="code-tag">.md</code></strong></td>
+                <td class="highlight-col"><strong>Tự động 3-Way Merge</strong> (Myers diff + sync anchors). Cả hai bản gốc đều được sao lưu vào <code class="code-tag">.vault-relay/conflicts/</code> trước khi ghi; không hiện cảnh báo làm phiền.</td>
+                <td>Mở mục gập <strong>Auto-merged (undo available)</strong> trong hộp thoại đồng bộ để hoàn tác 1 chạm về <strong>Use local</strong> hoặc <strong>Use cloud</strong>.</td>
+              </tr>
+              <tr>
+                <td><strong>2</strong></td>
+                <td><strong>Sửa đè cùng dòng hoặc làm lỗi YAML frontmatter sau khi gộp</strong></td>
+                <td class="highlight-col">Máy đang bấm Sync thắng, cả hai bản được sao lưu vào <code class="code-tag">.vault-relay/conflicts/</code>, thanh trạng thái chỉ hiện nhãn gọn <code class="code-tag">⚠ N conflicts</code>.</td>
+                <td>Chọn <strong>Keep local</strong>, <strong>Use cloud</strong> hoặc <strong>Keep both</strong> (tạo file <code class="code-tag">Tên (cloud YYYY-MM-DD HHmm).ext</code>). Ở chế độ <strong>Ask</strong>, chỉ tạm dừng đúng file đó, các file khác vẫn đồng bộ bình thường.</td>
+              </tr>
+              <tr>
+                <td><strong>3</strong></td>
+                <td><strong>File nhị phân, <code class="code-tag">.canvas</code>, <code class="code-tag">.json</code>, hoặc <code class="code-tag">.excalidraw.md</code></strong></td>
+                <td class="highlight-col">Không bao giờ gộp text (tránh hỏng cấu trúc JSON/bản vẽ). Sao lưu cả 2 bản vào <code class="code-tag">.vault-relay/conflicts/</code> và đưa vào hàng đợi xử lý.</td>
+                <td>Xử lý từng file hoặc dùng <strong>Bulk actions</strong> (<strong>Keep local all</strong> / <strong>Use cloud all</strong> / <strong>Keep both all</strong>) khi có nhiều xung đột.</td>
+              </tr>
+              <tr>
+                <td><strong>4</strong></td>
+                <td><strong>Lệch ký tự xuống dòng Windows <code class="code-tag">CRLF</code> vs macOS/Linux/Mobile <code class="code-tag">LF</code></strong></td>
+                <td class="highlight-col">Chuẩn hóa trước khi so sánh. Nếu nội dung giống hệt nhau sau khi chuẩn hóa, plugin chỉ cập nhật mốc đồng bộ và <strong>không upload thừa</strong>.</td>
+                <td>Giữ nguyên kiểu xuống dòng chủ đạo của thiết bị hiện tại khi thực hiện 3-way merge.</td>
+              </tr>
+              <tr>
+                <td><strong>5</strong></td>
+                <td><strong>Xóa vs Sửa (Delete-vs-modify)</strong> — xóa trên máy này nhưng máy kia vừa sửa</td>
+                <td class="highlight-col">Tải và sao lưu bản cloud vừa sửa vào <code class="code-tag">.vault-relay/conflicts/</code> trước khi xóa trên cloud, đồng thời ghi nhận vào danh sách xung đột.</td>
+                <td>Bấm <strong>Use cloud</strong> để khôi phục lại ngay. Ở chế độ <strong>Ask</strong>, lệnh xóa trên cloud được tạm dừng chờ bạn quyết định.</td>
+              </tr>
+              <tr>
+                <td><strong>6</strong></td>
+                <td><strong>Thiếu bản gốc <code class="code-tag">B</code> trên GitHub</strong> (HTTP 404 / lịch sử repo bị ghi đè)</td>
+                <td class="highlight-col">Bỏ qua bước 3-way merge an toàn (<code class="code-tag">missing-base</code>), sao lưu cả hai bản vào <code class="code-tag">.vault-relay/conflicts/</code> và không làm gián đoạn đồng bộ.</td>
+                <td>Chọn <strong>Keep local</strong>, <strong>Use cloud</strong> hoặc <strong>Keep both</strong> bất cứ lúc nào trong hộp thoại đồng bộ.</td>
+              </tr>
+              <tr>
+                <td><strong>7</strong></td>
+                <td><strong>Xung đột hàng loạt (<code class="code-tag">&gt;= 5</code> file cùng bị sửa trên 2 máy)</strong></td>
+                <td class="highlight-col"><strong>Cổng an toàn Bậc 4</strong> tự động tạm dừng toàn vault trước khi ghi đè và liệt kê các file bị ảnh hưởng.</td>
+                <td>Chọn <strong>Smart merge &amp; backup</strong>, <strong>Use cloud for all</strong>, hoặc <strong>Push this device for all</strong> (mọi bản bị thay thế vẫn được sao lưu).</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="xu-ly-loi">
       <div class="container">
         <div class="section-head">
           <div class="section-kicker">Xử lý lỗi nhanh</div>
@@ -280,7 +349,7 @@
               </tr>
               <tr>
                 <td><strong>Không thấy plugin trong Community plugins (Mobile)</strong></td>
-                <td class="highlight-col">Trình giải nén trên Android/iOS tạo thư mục lồng 2 lớp (<code class="code-tag">plugins/vault-relay-3.4.1/vault-relay/</code>). Di chuyển thư mục <code class="code-tag">vault-relay/</code> bên trong ra thẳng <code class="code-tag">&lt;configDir&gt;/plugins/</code> rồi khởi động lại Obsidian.</td>
+                <td class="highlight-col">Trình giải nén trên Android/iOS tạo thư mục lồng 2 lớp (<code class="code-tag">plugins/vault-relay-3.5.0/vault-relay/</code>). Di chuyển thư mục <code class="code-tag">vault-relay/</code> bên trong ra thẳng <code class="code-tag">&lt;configDir&gt;/plugins/</code> rồi khởi động lại Obsidian.</td>
               </tr>
               <tr>
                 <td><strong>Gõ mã Device Flow 8 ký tự trên GitHub bị nhảy mất số</strong></td>
@@ -306,7 +375,7 @@
     <div class="container">
       <div class="footer-top">
         <div>
-          <strong style="color:#FFFFFF;">Vault Relay v3.4.1</strong>
+          <strong style="color:#FFFFFF;">Vault Relay v3.5.0</strong>
           <p style="margin-top:6px; color:#94A3B8;">Đồng bộ Obsidian trực tiếp sang kho GitHub riêng tư cho Android, iOS và Máy tính (Giấy phép MIT).</p>
         </div>
         <div class="footer-links">

@@ -1,4 +1,4 @@
-import { base64ToBytes, bytesToBase64 } from "./crypto-git.ts";
+import { base64ToBytes, bytesToBase64, parseRepoSlug } from "./crypto-git.ts";
 
 /**
  * Strictly empty by design: every user owns their own GitHub App or Single-Repo Token
@@ -87,7 +87,9 @@ export type RelayErrorKind =
   | "not-found"
   | "branch-missing"
   | "public-repo-blocked"
+  | "untrusted-url"
   | "first-sync-gate"
+  | "mass-conflict-gate"
   | "stale-blob"
   | "non-fast-forward"
   | "tree-truncated"
@@ -182,8 +184,90 @@ function getHeaderValue(headers: Record<string, string>, lowerKey: string): stri
   return null;
 }
 
+const ALLOWED_GITHUB_OAUTH_PATHS = new Set<string>([
+  "/login/device/code",
+  "/login/oauth/access_token"
+]);
+
 /**
- * Extracts RFC 5988 `rel="next"` pagination URL from GitHub `Link` response headers.
+ * Outbound URL Firewall (General): restricts every outbound request strictly to
+ * `https://api.github.com/...` or GitHub's RFC 8628 Device Flow endpoints on `https://github.com`.
+ */
+export function assertAllowedGitHubUrl(rawUrl: string): void {
+  let parsed: URL;
+  try {
+    parsed = new URL(rawUrl);
+  } catch {
+    throw new VaultRelayError("untrusted-url", "Blocked malformed outbound URL.");
+  }
+
+  const hasTraversal = parsed.pathname.includes("..") || /%2e/i.test(parsed.pathname);
+  if (
+    parsed.protocol !== "https:" ||
+    parsed.port !== "" ||
+    parsed.username !== "" ||
+    parsed.password !== "" ||
+    hasTraversal
+  ) {
+    throw new VaultRelayError("untrusted-url", "Outbound URL firewall blocked non-HTTPS or malformed URL.");
+  }
+
+  if (parsed.hostname === "api.github.com") {
+    return;
+  }
+
+  if (parsed.hostname === "github.com" && ALLOWED_GITHUB_OAUTH_PATHS.has(parsed.pathname)) {
+    return;
+  }
+
+  throw new VaultRelayError(
+    "untrusted-url",
+    `Outbound URL firewall blocked request to untrusted host/path: ${parsed.hostname}${parsed.pathname}`
+  );
+}
+
+/**
+ * Hard Pinned-Repo Outbound Firewall: guarantees sync requests can NEVER be transmitted
+ * outside `https://api.github.com/repos/<owner>/<repo>`.
+ */
+export function assertPinnedRepoUrl(rawUrl: string, owner: string, repo: string): void {
+  const validSlug = parseRepoSlug(`${owner}/${repo}`);
+  if (!validSlug) {
+    throw new VaultRelayError("untrusted-url", "Invalid repository target.");
+  }
+
+  let parsed: URL;
+  try {
+    parsed = new URL(rawUrl);
+  } catch {
+    throw new VaultRelayError("untrusted-url", "Blocked malformed outbound URL.");
+  }
+
+  const expectedPrefix = `/repos/${encodeURIComponent(validSlug.owner)}/${encodeURIComponent(validSlug.repo)}`;
+  const pathOk =
+    (parsed.pathname === expectedPrefix || parsed.pathname.startsWith(`${expectedPrefix}/`)) &&
+    !parsed.pathname.includes("..") &&
+    !/%2e/i.test(parsed.pathname) &&
+    !/%2f/i.test(parsed.pathname.slice(0, expectedPrefix.length));
+
+  if (
+    parsed.protocol !== "https:" ||
+    parsed.hostname !== "api.github.com" ||
+    parsed.port !== "" ||
+    parsed.username !== "" ||
+    parsed.password !== "" ||
+    !pathOk
+  ) {
+    throw new VaultRelayError(
+      "untrusted-url",
+      `Outbound URL firewall blocked request outside ${expectedPrefix}`
+    );
+  }
+}
+
+/**
+ * Extracts RFC 5988 `rel="next"` pagination URL from GitHub `Link` response headers
+ * and enforces the outbound URL firewall so malicious redirects cannot leak tokens.
  */
 export function parseNextPageUrl(headers: Record<string, string>): string | null {
   const link = getHeaderValue(headers, "link");
@@ -191,7 +275,13 @@ export function parseNextPageUrl(headers: Record<string, string>): string | null
   for (const segment of link.split(",")) {
     const match = segment.match(/<([^>]+)>\s*;\s*rel="next"/i);
     if (match?.[1]) {
-      return match[1].trim();
+      const candidate = match[1].trim();
+      assertAllowedGitHubUrl(candidate);
+      const parsed = new URL(candidate);
+      if (parsed.hostname !== "api.github.com") {
+        throw new VaultRelayError("untrusted-url", "Blocked non-API pagination Link header.");
+      }
+      return candidate;
     }
   }
   return null;
@@ -216,10 +306,13 @@ export async function startGitHubDeviceFlow(
   const isGitHubApp = cleanId.startsWith("Iv");
   const payload = isGitHubApp ? { client_id: cleanId } : { client_id: cleanId, scope: "repo" };
 
+  const deviceCodeUrl = "https://github.com/login/device/code";
+  assertAllowedGitHubUrl(deviceCodeUrl);
+
   let res: HttpResponseResult;
   try {
     res = await transport({
-      url: "https://github.com/login/device/code",
+      url: deviceCodeUrl,
       method: "POST",
       headers: {
         Accept: "application/json",
@@ -227,7 +320,10 @@ export async function startGitHubDeviceFlow(
       },
       body: JSON.stringify(payload)
     });
-  } catch {
+  } catch (err) {
+    if (err instanceof VaultRelayError && err.kind === "untrusted-url") {
+      throw err;
+    }
     throw new VaultRelayError("offline", "Offline — check your internet connection");
   }
 
@@ -279,10 +375,13 @@ export async function pollGitHubDeviceFlowToken(
   transport: HttpTransport
 ): Promise<DeviceFlowPollResult> {
   const cleanId = (clientId || DEFAULT_GITHUB_APP_CLIENT_ID).trim();
+  const tokenUrl = "https://github.com/login/oauth/access_token";
+  assertAllowedGitHubUrl(tokenUrl);
+
   let res: HttpResponseResult;
   try {
     res = await transport({
-      url: "https://github.com/login/oauth/access_token",
+      url: tokenUrl,
       method: "POST",
       headers: {
         Accept: "application/json",
@@ -294,7 +393,10 @@ export async function pollGitHubDeviceFlowToken(
         grant_type: "urn:ietf:params:oauth:grant-type:device_code"
       })
     });
-  } catch {
+  } catch (err) {
+    if (err instanceof VaultRelayError && err.kind === "untrusted-url") {
+      throw err;
+    }
     return { status: "pending" };
   }
 
@@ -341,10 +443,13 @@ export async function refreshGitHubDeviceToken(
     throw new VaultRelayError("auth", "GitHub session expired — please sign in again");
   }
 
+  const tokenUrl = "https://github.com/login/oauth/access_token";
+  assertAllowedGitHubUrl(tokenUrl);
+
   let res: HttpResponseResult;
   try {
     res = await transport({
-      url: "https://github.com/login/oauth/access_token",
+      url: tokenUrl,
       method: "POST",
       headers: {
         Accept: "application/json",
@@ -356,7 +461,10 @@ export async function refreshGitHubDeviceToken(
         refresh_token: cleanRefresh
       })
     });
-  } catch {
+  } catch (err) {
+    if (err instanceof VaultRelayError && err.kind === "untrusted-url") {
+      throw err;
+    }
     throw new VaultRelayError("offline", "Offline — waiting for connection");
   }
 
@@ -383,8 +491,10 @@ export async function refreshGitHubDeviceToken(
 }
 
 export async function fetchGitHubUser(pat: string, transport: HttpTransport): Promise<string> {
+  const userUrl = "https://api.github.com/user";
+  assertAllowedGitHubUrl(userUrl);
   const res = await transport({
-    url: "https://api.github.com/user",
+    url: userUrl,
     method: "GET",
     headers: {
       Accept: "application/vnd.github+json",
@@ -410,7 +520,7 @@ function toRepoSummary(raw: unknown): UserRepoSummary | null {
 }
 
 /**
- * Lists accessible repositories seamlessly (following `Link: rel="next"` pagination up to 10 pages) for:
+ * Lists accessible repositories (following `Link: rel="next"` pagination up to 10 pages) for:
  * - GitHub App user-to-server tokens (ghu_...) via /user/installations -> /user/installations/{id}/repositories
  * - OAuth tokens (gho_...) & Fine-grained PATs (github_pat_...) via /user/repos
  */
@@ -429,14 +539,19 @@ export async function listGitHubRepos(
   };
 
   if (cleanPat.startsWith("ghu_")) {
+    const instUrl = withFreshGetUrl("https://api.github.com/user/installations?per_page=100");
+    assertAllowedGitHubUrl(instUrl);
     let instRes: HttpResponseResult;
     try {
       instRes = await transport({
-        url: withFreshGetUrl("https://api.github.com/user/installations?per_page=100"),
+        url: instUrl,
         method: "GET",
         headers
       });
-    } catch {
+    } catch (err) {
+      if (err instanceof VaultRelayError && err.kind === "untrusted-url") {
+        throw err;
+      }
       throw new VaultRelayError("offline", "Offline — check your internet connection");
     }
 
@@ -459,8 +574,10 @@ export async function listGitHubRepos(
         let page = 0;
         while (nextInstRepoUrl && page < MAX_REPO_PAGES) {
           page++;
+          const targetUrl = withFreshGetUrl(nextInstRepoUrl);
+          assertAllowedGitHubUrl(targetUrl);
           const repoRes = await transport({
-            url: withFreshGetUrl(nextInstRepoUrl),
+            url: targetUrl,
             method: "GET",
             headers
           });
@@ -487,14 +604,19 @@ export async function listGitHubRepos(
 
   while (nextUrl && pageCount < MAX_REPO_PAGES) {
     pageCount++;
+    const targetUrl = withFreshGetUrl(nextUrl);
+    assertAllowedGitHubUrl(targetUrl);
     let res: HttpResponseResult;
     try {
       res = await transport({
-        url: withFreshGetUrl(nextUrl),
+        url: targetUrl,
         method: "GET",
         headers
       });
-    } catch {
+    } catch (err) {
+      if (err instanceof VaultRelayError && err.kind === "untrusted-url") {
+        throw err;
+      }
       throw new VaultRelayError("offline", "Offline — check your internet connection");
     }
 
@@ -557,12 +679,16 @@ export class GitHubRelayClient {
     url: string,
     bodyObj?: unknown
   ): Promise<HttpResponseResult> {
+    assertPinnedRepoUrl(url, this.owner, this.repo);
+
     let refreshedOnce = false;
     let rateRetries = 0;
     let serverErrorRetries = 0;
 
     while (true) {
       const targetUrl = method === "GET" ? withFreshGetUrl(url) : url;
+      assertPinnedRepoUrl(targetUrl, this.owner, this.repo);
+
       const reqHeaders: Record<string, string> = {
         Accept: "application/vnd.github+json",
         Authorization: `Bearer ${this.pat}`,
@@ -583,7 +709,10 @@ export class GitHubRelayClient {
           headers: reqHeaders,
           body: bodyObj !== undefined ? JSON.stringify(bodyObj) : undefined
         });
-      } catch {
+      } catch (err) {
+        if (err instanceof VaultRelayError && err.kind === "untrusted-url") {
+          throw err;
+        }
         throw new VaultRelayError(
           "offline",
           "Connection paused (progress saved) — tap Sync now to resume"
