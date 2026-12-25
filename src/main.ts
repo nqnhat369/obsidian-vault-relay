@@ -41,6 +41,7 @@ import {
   type DeviceLocalConfig,
   type FirstSyncStrategy,
   type MassConflictStrategy,
+  type MassDeleteStrategy,
   type OverwriteRecord,
   type SyncSnapshot,
   type TokenPersistence,
@@ -430,14 +431,17 @@ export default class VaultRelayPlugin extends Plugin implements SyncPulseModalHo
   }
 
   async selectRepository(nextRepo: string): Promise<void> {
-    if (this.dataState.repo && nextRepo && nextRepo !== this.dataState.repo) {
+    const prevClean = this.dataState.repo.trim();
+    const nextClean = nextRepo.trim();
+    if (prevClean && nextClean && prevClean.toLowerCase() !== nextClean.toLowerCase()) {
       this.dataState.lastSyncedSha = {};
+      this.dataState.localHashCache = {};
       this.dataState.uploadedBlobCache = {};
       this.dataState.recentOverwrites = [];
       this.dataState.conflictQueue = [];
       this.dataState.lastKnownPrivate = null;
     }
-    this.dataState.repo = nextRepo;
+    this.dataState.repo = nextClean;
     await this.persistVaultData();
     this.refreshStatusPill();
     this.notifyModalListeners();
@@ -512,9 +516,15 @@ export default class VaultRelayPlugin extends Plugin implements SyncPulseModalHo
 
   async triggerSyncFromModal(
     firstSyncStrategy?: FirstSyncStrategy,
-    massConflictStrategy?: MassConflictStrategy
+    massConflictStrategy?: MassConflictStrategy,
+    massDeleteStrategy?: MassDeleteStrategy
   ): Promise<void> {
-    await this.executeSync({ silentBackground: false, firstSyncStrategy, massConflictStrategy });
+    await this.executeSync({
+      silentBackground: false,
+      firstSyncStrategy,
+      massConflictStrategy,
+      massDeleteStrategy
+    });
   }
 
   async handleResolveConflict(conflictId: string, action: ConflictAction): Promise<void> {
@@ -728,6 +738,7 @@ export default class VaultRelayPlugin extends Plugin implements SyncPulseModalHo
     silentBackground: boolean;
     firstSyncStrategy?: FirstSyncStrategy;
     massConflictStrategy?: MassConflictStrategy;
+    massDeleteStrategy?: MassDeleteStrategy;
   }): Promise<void> {
     if (this.syncBusy || this.snapshot.running) return;
     if (!this.isConfigured()) {
@@ -758,6 +769,7 @@ export default class VaultRelayPlugin extends Plugin implements SyncPulseModalHo
         saveData: () => this.persistVaultData(),
         firstSyncStrategy: opts.firstSyncStrategy,
         massConflictStrategy: opts.massConflictStrategy,
+        massDeleteStrategy: opts.massDeleteStrategy,
         onProgress: (nextSnap) => {
           this.snapshot = nextSnap;
           this.refreshStatusPill();
@@ -786,6 +798,7 @@ export default class VaultRelayPlugin extends Plugin implements SyncPulseModalHo
       const isOffline = err instanceof VaultRelayError && err.kind === "offline";
       const isFirstGate = err instanceof VaultRelayError && err.kind === "first-sync-gate";
       const isMassGate = err instanceof VaultRelayError && err.kind === "mass-conflict-gate";
+      const isMassDeleteGate = err instanceof VaultRelayError && err.kind === "mass-delete-gate";
       if (isFirstGate) {
         if (opts.silentBackground) {
           new Notice(
@@ -796,6 +809,12 @@ export default class VaultRelayPlugin extends Plugin implements SyncPulseModalHo
         if (opts.silentBackground) {
           new Notice(
             "Vault Relay: Multiple notes changed on another device — open Vault Relay to choose how to resolve."
+          );
+        }
+      } else if (isMassDeleteGate) {
+        if (opts.silentBackground) {
+          new Notice(
+            "Vault Relay: Safety pause — mass deletion detected. Open Vault Relay to confirm or restore."
           );
         }
       } else if (!opts.silentBackground && !this.modalListeners.size) {

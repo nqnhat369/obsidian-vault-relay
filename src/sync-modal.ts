@@ -6,6 +6,7 @@ import type {
   DeviceLocalConfig,
   FirstSyncStrategy,
   MassConflictStrategy,
+  MassDeleteStrategy,
   OverwriteRecord,
   SyncFileChange,
   SyncSnapshot,
@@ -32,7 +33,8 @@ export interface SyncPulseModalHost {
   openPluginSettings(): void;
   triggerSyncFromModal(
     firstSyncStrategy?: FirstSyncStrategy,
-    massConflictStrategy?: MassConflictStrategy
+    massConflictStrategy?: MassConflictStrategy,
+    massDeleteStrategy?: MassDeleteStrategy
   ): Promise<void>;
   handleResolveConflict(conflictId: string, action: ConflictAction): Promise<void>;
   handleBulkResolveConflicts(action: ConflictAction): Promise<void>;
@@ -69,7 +71,7 @@ export class SyncPulseModal extends Modal {
 
   private draftRepo = "";
   private draftPat = "";
-  private draftPersistence: TokenPersistence = "device-local";
+  private draftPersistence: TokenPersistence = "session-ram";
   private activeSyncDom: ActiveSyncDomRefs | null = null;
 
   constructor(app: App, host: SyncPulseModalHost, autoStart: boolean) {
@@ -245,7 +247,8 @@ export class SyncPulseModal extends Modal {
       configured &&
       !pubBlocked &&
       snap.stage !== "first-sync-choice" &&
-      snap.stage !== "mass-conflict-choice";
+      snap.stage !== "mass-conflict-choice" &&
+      snap.stage !== "mass-delete-choice";
     if (isNormalSyncView && this.activeSyncDom) {
       const nextSig = this.computeActiveSyncSignature(snap, overwrites, conflicts);
       if (this.activeSyncDom.signature === nextSig) {
@@ -369,17 +372,27 @@ export class SyncPulseModal extends Modal {
         attr: { id: "vr-zt-mode-select" }
       });
       modeSelect.createEl("option", {
-        value: "device-local",
-        text: "Store token on this device (never in vault)"
+        value: "session-ram",
+        text: "Session RAM only — recommended (wipes on close)"
       });
       modeSelect.createEl("option", {
-        value: "session-ram",
-        text: "Session RAM only (wipes on close)"
+        value: "device-local",
+        text: "Store token on this device (plaintext localStorage)"
       });
       modeSelect.value = this.draftPersistence;
       modeSelect.addEventListener("change", () => {
         this.draftPersistence = modeSelect.value as TokenPersistence;
+        this.render();
       });
+
+      if (this.draftPersistence === "device-local") {
+        const warn = root.createDiv({ cls: "vr-advisory" });
+        const wIcon = warn.createSpan({ cls: "vr-adv-icon", attr: { "aria-hidden": "true" } });
+        setIcon(wIcon, "alert-triangle");
+        warn.createSpan({
+          text: "Device-local storage writes the PAT in plaintext inside Obsidian localStorage, which other installed community plugins in the same WebView can read."
+        });
+      }
 
       const footer = root.createDiv({ cls: "vr-footer" });
       const armBtn = footer.createEl("button", {
@@ -435,10 +448,10 @@ export class SyncPulseModal extends Modal {
       const gBody = gate.createDiv();
       gBody.createDiv({
         cls: "vr-status-row",
-        text: `First sync check (${snap.firstSyncConflicts.length} differing note${snap.firstSyncConflicts.length > 1 ? "s" : ""})`
+        text: `First sync check (${snap.firstSyncConflicts.length} note${snap.firstSyncConflicts.length > 1 ? "s" : ""})`
       });
       gBody.createDiv({
-        text: "Both this vault and GitHub already contain notes with the same name. Choose which copy wins for this first sync (replaced local copies move safely to Trash):"
+        text: "Both this vault and GitHub already contain notes. Choose how to align them for this first sync (replaced local copies move safely to Trash):"
       });
 
       const sampleList = root.createDiv({ cls: "vr-file-list" });
@@ -447,19 +460,34 @@ export class SyncPulseModal extends Modal {
         row.createSpan({ cls: "vr-file-badge is-del", text: "⇄" });
         row.createSpan({ cls: "vr-file-path", text: p });
       }
+      if (snap.firstSyncConflicts.length > 6) {
+        const more = sampleList.createDiv({ cls: "vr-file-row" });
+        more.createSpan({
+          cls: "vr-file-note",
+          text: `…and ${snap.firstSyncConflicts.length - 6} more`
+        });
+      }
 
       const footer = root.createDiv({ cls: "vr-footer" });
       const cloudBtn = footer.createEl("button", {
         cls: "vr-btn vr-btn-accent vr-btn-main",
-        text: "Use cloud version"
+        text: "Use cloud (replace local)"
       });
       cloudBtn.addEventListener("click", () => {
         void this.host.triggerSyncFromModal("prefer-cloud");
       });
 
+      const mergeBtn = footer.createEl("button", {
+        cls: "vr-btn vr-btn-main",
+        text: "Merge both"
+      });
+      mergeBtn.addEventListener("click", () => {
+        void this.host.triggerSyncFromModal("merge-both");
+      });
+
       const localBtn = footer.createEl("button", {
         cls: "vr-btn vr-btn-main",
-        text: "Push this device"
+        text: "Push local (replace cloud)"
       });
       localBtn.addEventListener("click", () => {
         void this.host.triggerSyncFromModal("prefer-local");
@@ -521,6 +549,70 @@ export class SyncPulseModal extends Modal {
       });
       localBtn.addEventListener("click", () => {
         void this.host.triggerSyncFromModal(undefined, "prefer-local");
+      });
+      return;
+    }
+
+    // ─── Tier 4b: Mass-Delete Safety Gate (Remote Deletions / Local Trashing) ───
+    if (snap.stage === "mass-delete-choice") {
+      this.userPinnedOpen = true;
+      this.cancelAutoClose();
+
+      const allDeletePaths = [
+        ...snap.massDeleteRemotePaths.map((p) => ({ path: p, note: "delete on GitHub" })),
+        ...snap.massDeleteLocalPaths.map((p) => ({ path: p, note: "move to Trash" }))
+      ];
+
+      const gate = root.createDiv({ cls: "vr-danger-banner" });
+      const gTitle = gate.createDiv({ cls: "vr-danger-title" });
+      const gIcon = gTitle.createSpan({ attr: { "aria-hidden": "true" } });
+      setIcon(gIcon, "octagon-alert");
+      gTitle.createSpan({
+        text: `Mass-delete safety pause (${allDeletePaths.length} note${allDeletePaths.length > 1 ? "s" : ""})`
+      });
+      gate.createDiv({
+        cls: "vr-danger-desc",
+        text: snap.errorMessage || "A large number of deletions were detected. Confirm before proceeding."
+      });
+
+      const sampleList = root.createDiv({ cls: "vr-file-list" });
+      for (const item of allDeletePaths.slice(0, 6)) {
+        const row = sampleList.createDiv({ cls: "vr-file-row" });
+        row.createSpan({ cls: "vr-file-badge is-del", text: "−" });
+        row.createSpan({ cls: "vr-file-path", text: item.path });
+        row.createSpan({ cls: "vr-file-note", text: item.note });
+      }
+      if (allDeletePaths.length > 6) {
+        const more = sampleList.createDiv({ cls: "vr-file-row" });
+        more.createSpan({
+          cls: "vr-file-note",
+          text: `…and ${allDeletePaths.length - 6} more`
+        });
+      }
+
+      const footer = root.createDiv({ cls: "vr-footer" });
+      const restoreBtn = footer.createEl("button", {
+        cls: "vr-btn vr-btn-accent vr-btn-main",
+        text: "Restore / keep files"
+      });
+      restoreBtn.addEventListener("click", () => {
+        void this.host.triggerSyncFromModal(undefined, undefined, "restore-all");
+      });
+
+      const confirmBtn = footer.createEl("button", {
+        cls: "vr-btn vr-btn-main",
+        text: "Confirm delete"
+      });
+      confirmBtn.addEventListener("click", () => {
+        void this.host.triggerSyncFromModal(undefined, undefined, "confirm-delete");
+      });
+
+      const cancelBtn = footer.createEl("button", {
+        cls: "vr-btn",
+        text: "Cancel"
+      });
+      cancelBtn.addEventListener("click", () => {
+        this.close();
       });
       return;
     }
@@ -819,7 +911,9 @@ export class SyncPulseModal extends Modal {
       case "non-markdown":
         return `${statusLabel} • binary or structured file`;
       case "delete-vs-modify":
-        return `${statusLabel} • deleted locally, edited on cloud`;
+        return rec.cloudSha === null
+          ? `${statusLabel} • deleted on cloud, edited locally`
+          : `${statusLabel} • deleted locally, edited on cloud`;
       case "missing-base":
         return `${statusLabel} • base version unavailable`;
       default:

@@ -19,7 +19,9 @@ import {
   type ConflictResolutionMode,
   type DeviceLocalConfig,
   type FirstSyncStrategy,
+  type LocalHashCacheEntry,
   type MassConflictStrategy,
+  type MassDeleteStrategy,
   type OverwriteRecord,
   type SyncSnapshot,
   type VaultRelayData,
@@ -58,6 +60,7 @@ export interface SyncRunContext {
   configDir?: string;
   firstSyncStrategy?: FirstSyncStrategy;
   massConflictStrategy?: MassConflictStrategy;
+  massDeleteStrategy?: MassDeleteStrategy;
   paceDelayMs?: number;
   sleepFn?: (ms: number) => Promise<void>;
   onProgress?: (snapshot: SyncSnapshot) => void;
@@ -66,8 +69,10 @@ export interface SyncRunContext {
 
 export const CONFLICT_STORE_DIR = ".vault-relay/conflicts";
 export const MASS_CONFLICT_THRESHOLD = 5;
+export const MASS_DELETE_THRESHOLD = 5;
 
 const BLOB_CACHE_TTL_MS = 45 * 60 * 1000;
+const MTIME_FRESHNESS_GUARD_MS = 2_000;
 const MOBILE_SAFE_CONCURRENCY = 3;
 const LARGE_VAULT_UPLOAD_THRESHOLD = 40;
 const MAX_RECENT_OVERWRITES = 20;
@@ -86,6 +91,19 @@ function isMissingFileError(err: unknown): boolean {
   return /enoent|not found|does not exist|no such file/i.test(msg);
 }
 
+function canUseLocalHashCache(
+  cached: LocalHashCacheEntry | undefined,
+  stat: LocalFileStat,
+  nowMs: number
+): cached is LocalHashCacheEntry {
+  return Boolean(
+    cached &&
+      cached.mtime === stat.mtime &&
+      cached.size === stat.size &&
+      Math.abs(nowMs - stat.mtime) >= MTIME_FRESHNESS_GUARD_MS
+  );
+}
+
 function emit(ctx: SyncRunContext, snap: SyncSnapshot): void {
   ctx.onProgress?.({
     ...snap,
@@ -95,7 +113,9 @@ function emit(ctx: SyncRunContext, snap: SyncSnapshot): void {
     skippedLargePaths: [...snap.skippedLargePaths],
     caseCollisionPaths: [...snap.caseCollisionPaths],
     firstSyncConflicts: [...snap.firstSyncConflicts],
-    massConflictPaths: [...snap.massConflictPaths]
+    massConflictPaths: [...snap.massConflictPaths],
+    massDeleteRemotePaths: [...snap.massDeleteRemotePaths],
+    massDeleteLocalPaths: [...snap.massDeleteLocalPaths]
   });
 }
 
@@ -245,7 +265,8 @@ function upsertConflictRecords(data: VaultRelayData, incoming: ConflictRecord[])
 export async function countPendingLocalChanges(
   data: VaultRelayData,
   vault: VaultStoragePort,
-  configDir?: string
+  configDir?: string,
+  nowMs = Date.now()
 ): Promise<number> {
   const rawStats = await vault.listFiles(data.syncObsidianConfig);
   const maxBytes = Math.max(1, data.maxFileSizeMB) * 1024 * 1024;
@@ -260,7 +281,7 @@ export async function countPendingLocalChanges(
 
     let sha: string;
     const cached = data.localHashCache[norm];
-    if (cached && cached.mtime === st.mtime && cached.size === st.size) {
+    if (canUseLocalHashCache(cached, st, nowMs)) {
       sha = cached.sha;
     } else {
       try {
@@ -339,6 +360,7 @@ export async function runThreeStepSync(ctx: SyncRunContext): Promise<SyncSnapsho
       const localMap = new Map<string, { sha: string; stat: LocalFileStat; rawPath: string }>();
       const oversizedSet = new Set<string>();
       snap.skippedLargePaths = [];
+      const scanNowMs = nowFn().getTime();
 
       for (const st of rawLocalStats) {
         const norm = normalizeVaultPath(st.path);
@@ -352,7 +374,7 @@ export async function runThreeStepSync(ctx: SyncRunContext): Promise<SyncSnapsho
 
         const cached = ctx.data.localHashCache[norm];
         let sha: string;
-        if (cached && cached.mtime === st.mtime && cached.size === st.size) {
+        if (canUseLocalHashCache(cached, st, scanNowMs)) {
           sha = cached.sha;
         } else {
           try {
@@ -382,10 +404,12 @@ export async function runThreeStepSync(ctx: SyncRunContext): Promise<SyncSnapsho
         ...Object.keys(ctx.data.lastSyncedSha)
       ]);
 
-      // ─── One-Time First-Sync Safety Gate (Populated 2nd Device vs Cloud) ───
+      // ─── One-Time First-Sync Safety Gate (Populated Local vs Populated Cloud) ───
       const isFirstSync = Object.keys(ctx.data.lastSyncedSha).length === 0 && attempt === 0;
       if (isFirstSync) {
         const differingOverlaps: string[] = [];
+        const localOnlyPaths: string[] = [];
+        const remoteOnlyPaths: string[] = [];
         for (const path of allPaths) {
           if (oversizedSet.has(path) || caseCollisions.has(path)) continue;
           if (isProtectedPath(path, ctx.data.syncObsidianConfig, configDir)) continue;
@@ -393,23 +417,33 @@ export async function runThreeStepSync(ctx: SyncRunContext): Promise<SyncSnapsho
           const R = remoteMap.get(path);
           if (L && R && L !== R) {
             differingOverlaps.push(path);
+          } else if (L && !R) {
+            localOnlyPaths.push(path);
+          } else if (!L && R) {
+            remoteOnlyPaths.push(path);
           }
         }
-        if (differingOverlaps.length > 0 && !ctx.firstSyncStrategy) {
-          differingOverlaps.sort();
-          snap.firstSyncConflicts = differingOverlaps;
-          throw new VaultRelayError(
-            "first-sync-gate",
-            `First sync: ${differingOverlaps.length} note${differingOverlaps.length > 1 ? "s" : ""} exist in both this vault and GitHub with different content.`
-          );
+        const bothPopulatedWithDiff =
+          differingOverlaps.length > 0 || (localOnlyPaths.length > 0 && remoteOnlyPaths.length > 0);
+        if (bothPopulatedWithDiff && !ctx.firstSyncStrategy) {
+          const preview =
+            differingOverlaps.length > 0
+              ? differingOverlaps.sort()
+              : [...localOnlyPaths, ...remoteOnlyPaths].sort();
+          snap.firstSyncConflicts = preview;
+          const gateMsg =
+            differingOverlaps.length > 0
+              ? `First sync: ${differingOverlaps.length} note${differingOverlaps.length > 1 ? "s" : ""} exist in both this vault and GitHub with different content.`
+              : `First sync: this vault (${localOnlyPaths.length}) and GitHub (${remoteOnlyPaths.length}) contain different sets of notes.`;
+          throw new VaultRelayError("first-sync-gate", gateMsg);
         }
       }
 
       interface ConflictCandidate {
         path: string;
-        kind: "both-modified" | "delete-vs-modify";
+        kind: "both-modified" | "delete-vs-modify" | "remote-delete-vs-modify";
         localSha: string | null;
-        remoteSha: string;
+        remoteSha: string | null;
         baseSha: string | null;
       }
 
@@ -461,18 +495,47 @@ export async function runThreeStepSync(ctx: SyncRunContext): Promise<SyncSnapsho
           continue;
         }
 
-        if (isFirstSync && ctx.firstSyncStrategy === "prefer-cloud" && L && R && L !== R) {
-          toPull.push({ path, remoteSha: R, trashLocalFirst: true });
+        if (isFirstSync && ctx.firstSyncStrategy === "prefer-cloud") {
+          if (L && R && L !== R) {
+            toPull.push({ path, remoteSha: R, trashLocalFirst: true });
+          } else if (L && !R) {
+            toTrashLocal.push(path);
+          } else if (!L && R) {
+            toPull.push({ path, remoteSha: R });
+          }
           continue;
         }
 
-        if (isFirstSync && ctx.firstSyncStrategy === "prefer-local" && L && R && L !== R) {
-          toPush.push({
-            path,
-            localSha: L,
-            isNew: false,
-            overwrittenRemoteSha: R
-          });
+        if (isFirstSync && ctx.firstSyncStrategy === "prefer-local") {
+          if (L && R && L !== R) {
+            toPush.push({
+              path,
+              localSha: L,
+              isNew: false,
+              overwrittenRemoteSha: R
+            });
+          } else if (L && !R) {
+            toPush.push({ path, localSha: L, isNew: true });
+          } else if (!L && R) {
+            toDeleteRemote.push({ path, overwrittenRemoteSha: R });
+          }
+          continue;
+        }
+
+        if (isFirstSync && ctx.firstSyncStrategy === "merge-both") {
+          if (L && R && L !== R) {
+            conflictCandidates.push({
+              path,
+              kind: "both-modified",
+              localSha: L,
+              remoteSha: R,
+              baseSha: null
+            });
+          } else if (L && !R) {
+            toPush.push({ path, localSha: L, isNew: true });
+          } else if (!L && R) {
+            toPull.push({ path, remoteSha: R });
+          }
           continue;
         }
 
@@ -503,13 +566,25 @@ export async function runThreeStepSync(ctx: SyncRunContext): Promise<SyncSnapsho
           continue;
         }
 
-        // Delete-vs-modify (!L && B && R && R !== B)
+        // Local delete vs remote modify (!L && B && R && R !== B)
         if (!L && B && R && R !== B) {
           conflictCandidates.push({
             path,
             kind: "delete-vs-modify",
             localSha: null,
             remoteSha: R,
+            baseSha: B
+          });
+          continue;
+        }
+
+        // Remote delete vs local modify (L && B && !R && L !== B)
+        if (L && B && !R && !remoteSnap.isEmptyRepo) {
+          conflictCandidates.push({
+            path,
+            kind: "remote-delete-vs-modify",
+            localSha: L,
+            remoteSha: null,
             baseSha: B
           });
           continue;
@@ -544,6 +619,53 @@ export async function runThreeStepSync(ctx: SyncRunContext): Promise<SyncSnapsho
         );
       }
 
+      // ─── Tier 4b: Mass-Delete Safety Gate (remote deletions & local trashing) ───
+      if (!isFirstSync && attempt === 0) {
+        const trackedCount = Object.keys(ctx.data.lastSyncedSha).filter(
+          (p) => !isProtectedPath(p, ctx.data.syncObsidianConfig, configDir)
+        ).length;
+        const remoteMassDelete =
+          toDeleteRemote.length >= MASS_DELETE_THRESHOLD ||
+          (trackedCount > 0 && toDeleteRemote.length === trackedCount);
+        const localMassDelete =
+          toTrashLocal.length >= MASS_DELETE_THRESHOLD ||
+          (trackedCount > 0 && toTrashLocal.length === trackedCount);
+
+        if (remoteMassDelete || localMassDelete) {
+          if (!ctx.massDeleteStrategy) {
+            snap.massDeleteRemotePaths = toDeleteRemote.map((d) => d.path).sort();
+            snap.massDeleteLocalPaths = [...toTrashLocal].sort();
+            snap.massDeleteDirection =
+              remoteMassDelete && localMassDelete ? "both" : remoteMassDelete ? "remote" : "local";
+            const msg =
+              snap.massDeleteDirection === "both"
+                ? `Safety pause: ${snap.massDeleteRemotePaths.length} cloud deletions and ${snap.massDeleteLocalPaths.length} local deletions detected.`
+                : snap.massDeleteDirection === "remote"
+                  ? `Safety pause: ${snap.massDeleteRemotePaths.length} note${snap.massDeleteRemotePaths.length > 1 ? "s" : ""} would be deleted from GitHub.`
+                  : `Safety pause: ${snap.massDeleteLocalPaths.length} note${snap.massDeleteLocalPaths.length > 1 ? "s" : ""} would be moved to local Trash.`;
+            throw new VaultRelayError("mass-delete-gate", msg);
+          }
+
+          if (ctx.massDeleteStrategy === "restore-all") {
+            for (const del of toDeleteRemote) {
+              const rSha = remoteMap.get(del.path);
+              if (rSha) {
+                toPull.push({ path: del.path, remoteSha: rSha });
+              }
+            }
+            toDeleteRemote.length = 0;
+
+            for (const trashPath of toTrashLocal) {
+              const lEntry = localMap.get(trashPath);
+              if (lEntry) {
+                toPush.push({ path: trashPath, localSha: lEntry.sha, isNew: true });
+              }
+            }
+            toTrashLocal.length = 0;
+          }
+        }
+      }
+
       // ─── Tiers 2 & 3: Resolve Conflict Candidates (3-Way Merge / Backup / Queue) ───
       const pendingCommitConflicts: ConflictRecord[] = [];
       const immediateConflicts: ConflictRecord[] = [];
@@ -558,6 +680,7 @@ export async function runThreeStepSync(ctx: SyncRunContext): Promise<SyncSnapsho
           const recId = makeRecordId(ts);
 
           if (cand.kind === "delete-vs-modify") {
+            if (!cand.remoteSha) continue;
             const remoteBytes = await ctx.client.downloadBlob(cand.remoteSha);
             const cloudBackupPath = await saveBackup(ctx.vault, recId, "cloud", cand.path, remoteBytes);
 
@@ -621,9 +744,80 @@ export async function runThreeStepSync(ctx: SyncRunContext): Promise<SyncSnapsho
             continue;
           }
 
+          if (cand.kind === "remote-delete-vs-modify") {
+            const localEntry = localMap.get(cand.path);
+            if (!localEntry || !cand.localSha) continue;
+
+            let localBytes = attemptOriginalLocalBytes.get(cand.path);
+            if (!localBytes) {
+              localBytes = await ctx.vault.readBinary(localEntry.rawPath);
+              attemptOriginalLocalBytes.set(cand.path, localBytes);
+            }
+            const localBackupPath = await saveBackup(ctx.vault, recId, "local", cand.path, localBytes);
+
+            if (effectiveMode === "prefer-cloud") {
+              await ctx.vault.trashFile(localEntry.rawPath);
+              delete ctx.data.lastSyncedSha[cand.path];
+              delete ctx.data.localHashCache[cand.path];
+              baselineTouched = true;
+              snap.trashedCount++;
+              snap.changes.push({ path: cand.path, kind: "trash" });
+              immediateConflicts.push({
+                id: recId,
+                path: cand.path,
+                status: "auto-resolved",
+                reason: "delete-vs-modify",
+                winner: "cloud",
+                localBackupPath,
+                cloudBackupPath: null,
+                localSha: cand.localSha,
+                cloudSha: null,
+                baseSha: cand.baseSha,
+                commitSha: remoteSnap.headCommitSha,
+                at: ts
+              });
+            } else if (effectiveMode === "ask") {
+              immediateConflicts.push({
+                id: recId,
+                path: cand.path,
+                status: "pending-choice",
+                reason: "delete-vs-modify",
+                winner: "none",
+                localBackupPath,
+                cloudBackupPath: null,
+                localSha: cand.localSha,
+                cloudSha: null,
+                baseSha: cand.baseSha,
+                commitSha: null,
+                at: ts
+              });
+            } else {
+              toPush.push({
+                path: cand.path,
+                localSha: cand.localSha,
+                isNew: true
+              });
+              pendingCommitConflicts.push({
+                id: recId,
+                path: cand.path,
+                status: "auto-resolved",
+                reason: "delete-vs-modify",
+                winner: "local",
+                localBackupPath,
+                cloudBackupPath: null,
+                localSha: cand.localSha,
+                cloudSha: null,
+                baseSha: cand.baseSha,
+                commitSha: null,
+                at: ts
+              });
+            }
+            continue;
+          }
+
           // both-modified
           const localEntry = localMap.get(cand.path);
-          if (!localEntry || !cand.localSha) continue;
+          if (!localEntry || !cand.localSha || !cand.remoteSha) continue;
 
           let localBytes = attemptOriginalLocalBytes.get(cand.path);
           if (!localBytes) {
@@ -828,10 +1022,29 @@ export async function runThreeStepSync(ctx: SyncRunContext): Promise<SyncSnapsho
         await mapConcurrent(toPull, MOBILE_SAFE_CONCURRENCY, async (item) => {
           const bytes = await ctx.client.downloadBlob(item.remoteSha);
           if (item.trashLocalFirst) {
+            const downloadedSha = await gitBlobSha1(bytes);
+            if (downloadedSha !== item.remoteSha) {
+              throw new VaultRelayError(
+                "api",
+                `Downloaded content integrity mismatch for '${item.path}' — local copy left untouched`
+              );
+            }
             const localEntry = localMap.get(item.path);
             await ctx.vault.trashFile(localEntry?.rawPath ?? item.path);
           }
-          const st = await ctx.vault.writeBinary(item.path, bytes);
+          let st: LocalFileStat;
+          try {
+            st = await ctx.vault.writeBinary(item.path, bytes);
+          } catch (err) {
+            if (item.trashLocalFirst) {
+              const reason = err instanceof Error ? err.message : String(err);
+              throw new VaultRelayError(
+                "api",
+                `Failed to write '${item.path}' after moving previous copy to Trash (${reason})`
+              );
+            }
+            throw err;
+          }
           ctx.data.lastSyncedSha[item.path] = item.remoteSha;
           ctx.data.localHashCache[item.path] = {
             mtime: st.mtime,
@@ -1027,15 +1240,20 @@ export async function runThreeStepSync(ctx: SyncRunContext): Promise<SyncSnapsho
 
         let finalCommitSha: string | null;
         try {
-          finalCommitSha = await pushWithBlobCache(true);
-        } catch (err) {
-          if (err instanceof VaultRelayError && err.kind === "stale-blob") {
-            finalCommitSha = await pushWithBlobCache(false);
-          } else if (err instanceof VaultRelayError && err.kind === "non-fast-forward" && attempt === 0) {
-            continue;
-          } else {
-            throw err;
+          try {
+            finalCommitSha = await pushWithBlobCache(true);
+          } catch (err) {
+            if (err instanceof VaultRelayError && err.kind === "stale-blob") {
+              finalCommitSha = await pushWithBlobCache(false);
+            } else {
+              throw err;
+            }
           }
+        } catch (err) {
+          if (err instanceof VaultRelayError && err.kind === "non-fast-forward" && attempt === 0) {
+            continue;
+          }
+          throw err;
         }
 
         if (finalCommitSha) {
@@ -1127,6 +1345,7 @@ export async function runThreeStepSync(ctx: SyncRunContext): Promise<SyncSnapsho
     const isPubBlocked = err instanceof VaultRelayError && err.kind === "public-repo-blocked";
     const isFirstSyncGate = err instanceof VaultRelayError && err.kind === "first-sync-gate";
     const isMassConflictGate = err instanceof VaultRelayError && err.kind === "mass-conflict-gate";
+    const isMassDeleteGate = err instanceof VaultRelayError && err.kind === "mass-delete-gate";
     if (isPubBlocked) {
       ctx.data.lastKnownPrivate = false;
       await safeSaveData();
@@ -1136,9 +1355,11 @@ export async function runThreeStepSync(ctx: SyncRunContext): Promise<SyncSnapsho
       ? "first-sync-choice"
       : isMassConflictGate
         ? "mass-conflict-choice"
-        : isOffline
-          ? "offline"
-          : "error";
+        : isMassDeleteGate
+          ? "mass-delete-choice"
+          : isOffline
+            ? "offline"
+            : "error";
     snap.errorMessage = err instanceof Error ? err.message : String(err);
     snap.statusLine = snap.errorMessage;
     emit(ctx, snap);
@@ -1324,6 +1545,26 @@ export async function resolveConflictRecord(params: {
   }
 
   if (params.action === "use-cloud") {
+    if (rec.reason === "delete-vs-modify" && rec.cloudSha === null) {
+      try {
+        await params.vault.trashFile(rec.path);
+      } catch {
+        // Already deleted locally
+      }
+      await commitUpsertsOrDeletions({
+        client: params.client,
+        device: params.device,
+        data: params.data,
+        upserts: [],
+        deletions: [rec.path],
+        message: `Vault Relay (${params.device.deviceLabel}): accept cloud delete ${rec.path}`
+      });
+      delete params.data.lastSyncedSha[rec.path];
+      delete params.data.localHashCache[rec.path];
+      await removeRecord();
+      return { record: rec };
+    }
+
     const cloudBytes = await loadCloudBytes();
     if (!cloudBytes) {
       throw new VaultRelayError("api", `Cloud version for ${rec.path} is no longer available`);
@@ -1344,6 +1585,26 @@ export async function resolveConflictRecord(params: {
   }
 
   // action === "keep-both"
+  if (rec.reason === "delete-vs-modify" && rec.cloudSha === null) {
+    const localBytes = await loadLocalBytes();
+    if (!localBytes) {
+      throw new VaultRelayError("api", `Local version for ${rec.path} is no longer available`);
+    }
+    const st = await params.vault.writeBinary(rec.path, localBytes);
+    const [committed] = await commitUpsertsOrDeletions({
+      client: params.client,
+      device: params.device,
+      data: params.data,
+      upserts: [{ path: rec.path, bytes: localBytes }],
+      deletions: [],
+      message: `Vault Relay (${params.device.deviceLabel}): restore local ${rec.path}`
+    });
+    params.data.lastSyncedSha[rec.path] = committed.sha;
+    params.data.localHashCache[rec.path] = { mtime: st.mtime, size: st.size, sha: committed.sha };
+    await removeRecord();
+    return { record: rec, createdPath: rec.path };
+  }
+
   const cloudBytes = await loadCloudBytes();
   if (!cloudBytes) {
     throw new VaultRelayError("api", `Cloud version for ${rec.path} is no longer available`);

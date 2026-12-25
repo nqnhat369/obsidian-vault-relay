@@ -10,6 +10,8 @@ export type ConflictResolutionMode =
 
 export type MassConflictStrategy = "smart-merge" | "prefer-cloud" | "prefer-local";
 
+export type MassDeleteStrategy = "confirm-delete" | "restore-all";
+
 export type ConflictStatus = "pending-choice" | "auto-resolved" | "auto-merged";
 
 export type ConflictReason =
@@ -33,9 +35,10 @@ export type SyncStage =
   | "offline"
   | "first-sync-choice"
   | "mass-conflict-choice"
+  | "mass-delete-choice"
   | "error";
 
-export type FirstSyncStrategy = "prefer-cloud" | "prefer-local";
+export type FirstSyncStrategy = "prefer-cloud" | "merge-both" | "prefer-local";
 
 export interface SyncFileChange {
   path: string;
@@ -84,6 +87,9 @@ export interface SyncSnapshot {
   caseCollisionPaths: string[];
   firstSyncConflicts: string[];
   massConflictPaths: string[];
+  massDeleteDirection: "remote" | "local" | "both" | null;
+  massDeleteRemotePaths: string[];
+  massDeleteLocalPaths: string[];
   commitSha: string | null;
   errorMessage: string | null;
   finishedAt: number | null;
@@ -150,7 +156,7 @@ export const DEFAULT_VAULT_RELAY_DATA: VaultRelayData = {
 
 export function createDefaultDeviceConfig(isMobile: boolean): DeviceLocalConfig {
   return {
-    tokenPersistence: "device-local",
+    tokenPersistence: "session-ram",
     pat: "",
     deviceLabel: isMobile ? "Mobile" : "Laptop",
     triggerMode: "manual",
@@ -178,6 +184,9 @@ export function createIdleSnapshot(): SyncSnapshot {
     caseCollisionPaths: [],
     firstSyncConflicts: [],
     massConflictPaths: [],
+    massDeleteDirection: null,
+    massDeleteRemotePaths: [],
+    massDeleteLocalPaths: [],
     commitSha: null,
     errorMessage: null,
     finishedAt: null
@@ -362,7 +371,8 @@ export function sanitizeDeviceConfig(raw: unknown, isMobile: boolean): DeviceLoc
 
   const rawIdle = typeof raw.autoPushIdleSec === "number" ? raw.autoPushIdleSec : defaults.autoPushIdleSec;
   const autoPushIdleSec = Number.isFinite(rawIdle) ? Math.min(300, Math.max(10, rawIdle)) : defaults.autoPushIdleSec;
-  const tokenPersistence: TokenPersistence = raw.tokenPersistence === "session-ram" ? "session-ram" : "device-local";
+  const tokenPersistence: TokenPersistence =
+    raw.tokenPersistence === "device-local" ? "device-local" : "session-ram";
 
   return {
     tokenPersistence,

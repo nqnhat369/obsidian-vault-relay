@@ -9,6 +9,7 @@ export class VaultRelaySettingTab extends PluginSettingTab {
   private healthResult: { ok: boolean; text: string } | null = null;
   private testingConnection = false;
   private replacingToken = false;
+  private draftRepo: string | null = null;
   private draftPat = "";
   private advancedOpen = false;
 
@@ -18,8 +19,21 @@ export class VaultRelaySettingTab extends PluginSettingTab {
   }
 
   hide(): void {
+    void this.commitDraftRepo();
+    this.draftRepo = null;
     this.draftPat = "";
     this.replacingToken = false;
+  }
+
+  private async commitDraftRepo(): Promise<void> {
+    if (this.draftRepo === null) return;
+    const raw = this.draftRepo.trim();
+    const parsed = parseRepoSlug(raw);
+    const nextRepo = parsed ? parsed.normalized : raw;
+    this.draftRepo = null;
+    if (nextRepo !== this.plugin.dataState.repo) {
+      await this.plugin.selectRepository(nextRepo);
+    }
   }
 
   display(): void {
@@ -62,29 +76,39 @@ export class VaultRelaySettingTab extends PluginSettingTab {
         text.inputEl.spellcheck = false;
         text
           .setPlaceholder("owner/my-private-vault")
-          .setValue(this.plugin.dataState.repo)
-          .onChange(async (val) => {
-            const parsed = parseRepoSlug(val);
-            const nextRepo = parsed ? parsed.normalized : val.trim();
-            await this.plugin.selectRepository(nextRepo);
+          .setValue(this.draftRepo ?? this.plugin.dataState.repo)
+          .onChange((val) => {
+            this.draftRepo = val;
           });
+        text.inputEl.addEventListener("blur", () => {
+          void this.commitDraftRepo();
+        });
       });
 
     new Setting(root)
       .setName("Token storage mode")
       .setDesc(
-        "Device-local stays out of vault files; session RAM wipes immediately when the app closes"
+        "Session RAM (recommended) wipes immediately on close; device-local persists plaintext in Obsidian localStorage"
       )
       .addDropdown((drop) =>
         drop
-          .addOption("device-local", "Device-local storage (persists on this device)")
-          .addOption("session-ram", "Session RAM only (wiped on close)")
+          .addOption("session-ram", "Session RAM only — recommended (wiped on close)")
+          .addOption("device-local", "Device-local storage (plaintext localStorage)")
           .setValue(persistence)
           .onChange((val) => {
             this.plugin.setTokenPersistence(val as TokenPersistence);
             this.display();
           })
       );
+
+    if (persistence === "device-local") {
+      const warn = root.createDiv({ cls: "vr-advisory" });
+      const wIcon = warn.createSpan({ cls: "vr-adv-icon", attr: { "aria-hidden": "true" } });
+      setIcon(wIcon, "alert-triangle");
+      warn.createSpan({
+        text: "Security notice: Device-local mode stores your PAT in plaintext inside Obsidian localStorage, where other installed community plugins in the same WebView can read it."
+      });
+    }
 
     if (hasToken && !this.replacingToken) {
       const armedSetting = new Setting(root)
@@ -171,6 +195,7 @@ export class VaultRelaySettingTab extends PluginSettingTab {
           .setCta()
           .setDisabled(this.testingConnection)
           .onClick(async () => {
+            await this.commitDraftRepo();
             this.testingConnection = true;
             this.display();
             try {

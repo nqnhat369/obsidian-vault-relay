@@ -358,7 +358,7 @@ void describe("Vault Relay (Zero-Trust Edition) — Firewall, Path Locks & Crypt
 
   void it("protects third-party plugin data.json, honors custom Vault#configDir, and sanitizes corrupted state", () => {
     const devCfg = createDefaultDeviceConfig(false);
-    assert.equal(devCfg.tokenPersistence, "device-local");
+    assert.equal(devCfg.tokenPersistence, "session-ram");
     assert.equal("allowPublicRepo" in DEFAULT_VAULT_RELAY_DATA, false);
 
     assert.equal(normalizeVaultPath("Ghi chú/Tiếng Việt.md".normalize("NFD")), "Ghi chú/Tiếng Việt.md".normalize("NFC"));

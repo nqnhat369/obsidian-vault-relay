@@ -130,8 +130,17 @@ export function parseRepoSlug(input: string): { owner: string; repo: string; nor
   const parts = trimmed.split("/");
   if (parts.length !== 2) return null;
   const [owner, repo] = parts;
-  const validPart = /^[A-Za-z0-9_.-]+$/;
-  if (!validPart.test(owner) || !validPart.test(repo) || repo === "." || repo === "..") {
+  // GitHub owner: 1-39 chars, alphanumeric or single hyphens (no leading/trailing hyphen, never '.' or '..')
+  const validOwner = /^[A-Za-z0-9](?:[A-Za-z0-9]|-(?=[A-Za-z0-9])){0,38}$/;
+  const validRepo = /^[A-Za-z0-9_.-]{1,100}$/;
+  if (
+    !validOwner.test(owner) ||
+    !validRepo.test(repo) ||
+    owner === "." ||
+    owner === ".." ||
+    repo === "." ||
+    repo === ".."
+  ) {
     return null;
   }
   return { owner, repo, normalized: `${owner}/${repo}` };

@@ -27,6 +27,7 @@ export type RelayErrorKind =
   | "untrusted-url"
   | "first-sync-gate"
   | "mass-conflict-gate"
+  | "mass-delete-gate"
   | "stale-blob"
   | "non-fast-forward"
   | "tree-truncated"
@@ -89,6 +90,34 @@ function getHeaderValue(headers: Record<string, string>, lowerKey: string): stri
   return null;
 }
 
+function hasUnsafePathSegments(pathname: string): boolean {
+  if (/%25(?:2e|2f|5c)/i.test(pathname) || /%5c/i.test(pathname) || pathname.includes("\\")) {
+    return true;
+  }
+  const segments = pathname.split("/");
+  for (let i = 1; i < segments.length; i++) {
+    const seg = segments[i];
+    if (seg === "." || seg === "..") {
+      return true;
+    }
+    let decoded: string;
+    try {
+      decoded = decodeURIComponent(seg);
+    } catch {
+      return true;
+    }
+    if (
+      decoded === "." ||
+      decoded === ".." ||
+      decoded.includes("/") ||
+      decoded.includes("\\")
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
 /**
  * Hard Outbound Firewall: guarantees that credentials can NEVER be transmitted
  * anywhere outside https://api.github.com/repos/<owner>/<repo>.
@@ -109,8 +138,7 @@ export function assertPinnedRepoUrl(rawUrl: string, owner: string, repo: string)
   const expectedPrefix = `/repos/${encodeURIComponent(validSlug.owner)}/${encodeURIComponent(validSlug.repo)}`;
   const pathOk =
     (parsed.pathname === expectedPrefix || parsed.pathname.startsWith(`${expectedPrefix}/`)) &&
-    !parsed.pathname.includes("..") &&
-    !/%2e/i.test(parsed.pathname) &&
+    !hasUnsafePathSegments(parsed.pathname) &&
     !/%2f/i.test(parsed.pathname.slice(0, expectedPrefix.length));
 
   if (
@@ -119,6 +147,7 @@ export function assertPinnedRepoUrl(rawUrl: string, owner: string, repo: string)
     parsed.port !== "" ||
     parsed.username !== "" ||
     parsed.password !== "" ||
+    parsed.hash !== "" ||
     !pathOk
   ) {
     throw new VaultRelayError(
@@ -260,7 +289,14 @@ export class GitHubRelayClient {
       if (res.status === 403) {
         const remaining = getHeaderValue(res.headers, "x-ratelimit-remaining");
         if (remaining === "0") {
-          throw new VaultRelayError("rate-limit", "GitHub hourly limit reached — try again shortly", 403);
+          const resetRaw = getHeaderValue(res.headers, "x-ratelimit-reset");
+          const resetEpochSec = resetRaw !== null ? Number(resetRaw) : NaN;
+          let waitHint = "try again shortly";
+          if (Number.isFinite(resetEpochSec) && resetEpochSec > 0) {
+            const waitMin = Math.max(1, Math.ceil((resetEpochSec * 1000 - Date.now()) / 60_000));
+            waitHint = `resets in ~${waitMin} min`;
+          }
+          throw new VaultRelayError("rate-limit", `GitHub hourly limit reached — ${waitHint}`, 403);
         }
         throw new VaultRelayError(
           "forbidden",
@@ -499,12 +535,22 @@ export class GitHubRelayClient {
       base_tree: params.baseTreeSha,
       tree: treeEntries
     });
-    if (treeRes.status === 422) {
+    const treeBody = asRecord(treeRes.json);
+    const treeErrMsg = typeof treeBody.message === "string" ? treeBody.message : treeRes.text || "";
+    if (
+      treeRes.status === 422 &&
+      (!treeErrMsg || /blob|sha|object|missing|not found|invalid deletion/i.test(treeErrMsg))
+    ) {
       throw new VaultRelayError("stale-blob", "Temporary upload cache expired", 422);
     }
-    const treeBody = asRecord(treeRes.json);
     if (treeRes.status >= 400 || typeof treeBody.sha !== "string") {
-      throw new VaultRelayError("api", `Could not save cloud snapshot (HTTP ${treeRes.status})`, treeRes.status);
+      throw new VaultRelayError(
+        "api",
+        treeErrMsg
+          ? `Could not save cloud snapshot (HTTP ${treeRes.status}): ${treeErrMsg}`
+          : `Could not save cloud snapshot (HTTP ${treeRes.status})`,
+        treeRes.status
+      );
     }
 
     const commitRes = await this.request("POST", `${this.repoBase}/git/commits`, {
@@ -524,8 +570,12 @@ export class GitHubRelayClient {
       force: false
     });
 
-    if (refRes.status === 422) {
-      throw new VaultRelayError("non-fast-forward", "Another device synced at the same moment", 422);
+    if (refRes.status === 422 || refRes.status === 409) {
+      throw new VaultRelayError(
+        "non-fast-forward",
+        "Another device synced at the same moment",
+        refRes.status
+      );
     }
     if (refRes.status >= 400) {
       throw new VaultRelayError("api", `Could not update cloud branch (HTTP ${refRes.status})`, refRes.status);
